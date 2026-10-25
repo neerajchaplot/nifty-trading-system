@@ -147,7 +147,7 @@ class FuturesRecommendationServiceTest {
         assertThat(longRot.status()).isEqualTo(ArmCardStatus.RECOMMENDED);
         assertThat(longRot.label()).isEqualTo("Buy the dip");
         assertThat(longRot.rrGross()).isEqualByComparingTo("2.0");
-        assertThat(longRot.lots()).isEqualTo(1);
+        assertThat(longRot.lots()).isEqualTo(2); // ceil(5000 / (39.76×65)) = ceil(1.93) = 2
 
         // Reachability overlay: live level 24300 is inside the rotation band → REACHABLE, and the
         // card carries the level it was judged against.

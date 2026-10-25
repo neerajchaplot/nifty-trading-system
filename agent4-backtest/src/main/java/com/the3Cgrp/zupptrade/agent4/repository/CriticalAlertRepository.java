@@ -16,8 +16,11 @@ import java.util.UUID;
  * user-driven state flip (LIVE → ACKNOWLEDGED) and is intentionally the only mutating query
  * in this module. All access is via native SQL + JdbcTemplate to match the module's style.
  *
- * <p>Per-user scoping (Phase 5): an alert belongs to whoever owns its {@code trade_id}, so both
- * reads join {@code trades} and filter on {@code trades.user_profile_id}.
+ * <p>Per-user scoping (Phase 5): an alert belongs to whoever owns its {@code trade_id}. That id may
+ * reference an options trade ({@code trades}) OR a futures plan ({@code trade_future_ledger}), so
+ * both reads LEFT JOIN both tables and take the owner as COALESCE of the two. Joining only
+ * {@code trades} (the original bug) left every futures critical alert invisible to its owner —
+ * the join missed, the owner resolved NULL, and the scope filter dropped the row for non-admins.
  */
 @Repository
 public class CriticalAlertRepository {
@@ -25,11 +28,13 @@ public class CriticalAlertRepository {
     private final JdbcTemplate jdbc;
     private final String table;
     private final String tradesTable;
+    private final String futuresTable;
 
     public CriticalAlertRepository(JdbcTemplate jdbc, AnalyticsConfig config) {
-        this.jdbc        = jdbc;
-        this.table       = config.getDbSchema() + ".critical_alerts";
-        this.tradesTable = config.getDbSchema() + ".trades";
+        this.jdbc         = jdbc;
+        this.table        = config.getDbSchema() + ".critical_alerts";
+        this.tradesTable  = config.getDbSchema() + ".trades";
+        this.futuresTable = config.getDbSchema() + ".trade_future_ledger";
     }
 
     /**
@@ -43,8 +48,10 @@ public class CriticalAlertRepository {
                 + "ca.created_at, ca.acknowledged_at "
                 + "FROM " + table + " ca "
                 + "LEFT JOIN " + tradesTable + " t ON t.id = ca.trade_id "
+                + "LEFT JOIN " + futuresTable + " f ON f.id = ca.trade_id "
                 + "WHERE ca.status = 'LIVE' "
-                + "  AND (CAST(? AS UUID) IS NULL OR t.user_profile_id = CAST(? AS UUID)) "
+                + "  AND (CAST(? AS UUID) IS NULL "
+                + "       OR COALESCE(t.user_profile_id, f.user_profile_id) = CAST(? AS UUID)) "
                 + "ORDER BY ca.created_at DESC";
         Object scopeVal = scope != null ? scope.toString() : null;
         return jdbc.queryForList(sql, scopeVal, scopeVal);
@@ -60,9 +67,10 @@ public class CriticalAlertRepository {
      * unattributed — visible to admins only.
      */
     public Optional<AlertOwnership> findAlertOwner(UUID alertId) {
-        String sql = "SELECT t.user_profile_id AS owner "
+        String sql = "SELECT COALESCE(t.user_profile_id, f.user_profile_id) AS owner "
                 + "FROM " + table + " ca "
                 + "LEFT JOIN " + tradesTable + " t ON t.id = ca.trade_id "
+                + "LEFT JOIN " + futuresTable + " f ON f.id = ca.trade_id "
                 + "WHERE ca.alert_id = ?";
         List<Map<String, Object>> rows = jdbc.queryForList(sql, alertId);
         if (rows.isEmpty()) {

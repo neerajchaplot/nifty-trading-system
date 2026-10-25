@@ -58,8 +58,8 @@ class FuturesPlanEngineTest {
         ArmPlan longRot = arm(r, FutureArmType.LONG_ROTATION);
         assertThat(longRot.status()).isEqualTo(ArmCardStatus.RECOMMENDED);
         assertThat(longRot.rr().rrGross()).isEqualByComparingTo("2.0");
-        // riskCapital 5000, stop 39.76 pts × 65 = 2584.40/lot → 1 lot
-        assertThat(longRot.sizing().lots()).isEqualTo(1);
+        // riskCapital 5000, stop 39.76 pts × 65 = 2584.40/lot → ceil(5000/2584.40) = 2 lots
+        assertThat(longRot.sizing().lots()).isEqualTo(2);
         assertThat(longRot.probabilityPct().doubleValue()).isGreaterThan(40.0);
 
         assertThat(arm(r, FutureArmType.SHORT_ROTATION).status()).isEqualTo(ArmCardStatus.ALLOWED);

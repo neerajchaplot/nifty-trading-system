@@ -24,20 +24,20 @@ class SizingCompressionMarginTest {
 
     @Test
     void sizing_lotsFromRiskCapitalAndStopPoints_lotSize65() {
-        // riskCapital 7500, stopPoints 40, lot 65 → riskPerLot 2600 → lots floor(7500/2600)=2
+        // riskCapital 7500, stopPoints 40, lot 65 → riskPerLot 2600 → lots ceil(7500/2600)=3
         SizingResult s = sizer.size(new BigDecimal("7500"), new BigDecimal("40"), 65);
-        assertThat(s.lots()).isEqualTo(2);
+        assertThat(s.lots()).isEqualTo(3);
         assertThat(s.lotSize()).isEqualTo(65);
         assertThat(s.riskPerLot()).isEqualByComparingTo("2600");
-        assertThat(s.riskTotal()).isEqualByComparingTo("5200");
+        assertThat(s.riskTotal()).isEqualByComparingTo("7800"); // 3 × 2600 — above riskCapital (ceil over-risks)
         assertThat(s.pointValuePerLot()).isEqualByComparingTo("65");
     }
 
     @Test
     void sizing_arm1WorkedExampleStop_43points() {
-        // Arm 1 stop distance |24280-24237| = 43 pts, lot 65 → riskPerLot 2795 → floor(7500/2795)=2
+        // Arm 1 stop distance |24280-24237| = 43 pts, lot 65 → riskPerLot 2795 → ceil(7500/2795)=3
         SizingResult s = sizer.size(new BigDecimal("7500"), new BigDecimal("43"), 65);
-        assertThat(s.lots()).isEqualTo(2);
+        assertThat(s.lots()).isEqualTo(3);
         assertThat(s.riskPerLot()).isEqualByComparingTo("2795");
     }
 

@@ -39,7 +39,7 @@ class CriticalAlertRepositoryTest {
     }
 
     @Test
-    void findLive_scopedQueryJoinsTradesAndFiltersOnOwner() {
+    void findLive_scopedQueryJoinsTradesAndFutures_filtersOnCoalescedOwner() {
         UUID scope = UUID.randomUUID();
         // <Object> witnesses force the queryForList(String, Object...) overload — otherwise the bare
         // matcher's inferred type collides with queryForList(String, Class, Object...).
@@ -52,9 +52,12 @@ class CriticalAlertRepositoryTest {
         // Scope bound twice as text for CAST(? AS UUID)
         verify(jdbc).queryForList(contains("zupptrade_dev.critical_alerts"),
                 eq(scope.toString()), eq(scope.toString()));
+        // Both source tables are joined so futures-plan alerts resolve an owner too.
         verify(jdbc).queryForList(contains("LEFT JOIN zupptrade_dev.trades"),
                 ArgumentMatchers.<Object>any(), ArgumentMatchers.<Object>any());
-        verify(jdbc).queryForList(contains("t.user_profile_id = CAST(? AS UUID)"),
+        verify(jdbc).queryForList(contains("LEFT JOIN zupptrade_dev.trade_future_ledger"),
+                ArgumentMatchers.<Object>any(), ArgumentMatchers.<Object>any());
+        verify(jdbc).queryForList(contains("COALESCE(t.user_profile_id, f.user_profile_id) = CAST(? AS UUID)"),
                 ArgumentMatchers.<Object>any(), ArgumentMatchers.<Object>any());
         verify(jdbc).queryForList(contains("ca.status = 'LIVE'"),
                 ArgumentMatchers.<Object>any(), ArgumentMatchers.<Object>any());
