@@ -54,7 +54,8 @@ class Agent1SignalDtoSerializationTest {
                 new BigDecimal("12.25"), VixRegime.LOW, "Falling",
                 "{}", false, null, "[]",
                 new BigDecimal("23412.60"),
-                "Marginally bullish — composite score +0.16.");
+                "Marginally bullish — composite score +0.16.",
+                com.the3Cgrp.zupptrade.shared.enums.MomentumShift.NONE, new BigDecimal("0.09500"));
     }
 
     @Test

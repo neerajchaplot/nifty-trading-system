@@ -88,7 +88,7 @@ class FuturesRecommendationServiceTest {
         Agent1SignalDto signal = new Agent1SignalDto(
                 signalId, OffsetDateTime.now(clock), null, Bias.BULLISH, Strength.MILD,
                 new BigDecimal("0.30"), new BigDecimal("0.80"), Confidence.HIGH,
-                null, null, null, null, false, null, null, null, null);
+                null, null, null, null, false, null, null, null, null, null, null);
         when(agent1ScoreClient.score(anyString())).thenReturn(signal);
 
         UserProfileEntity profile = mock(UserProfileEntity.class);

@@ -25,6 +25,32 @@ public class TradingConfig {
     private BigDecimal minDebitRr = new BigDecimal("1.4"); // min max-profit:net-debit ratio (G1D)
     private boolean hardGateEnabled = true; // false = testing mode: all hard gates bypassed, SKIP decisions run full pipeline
     private Upstox upstox = new Upstox();
+    private Momentum momentum = new Momentum();
+
+    /**
+     * Momentum-Shift + RV/IV entry-shaping thresholds (SPEC_MOMENTUM_RVIV_REGIME_FEATURE Part B).
+     * All configurable via {@code trading.momentum.*}. Defaults are the spec §D starting values
+     * (calibration-pending). entryShapingEnabled defaults TRUE (owner: hard-on from day one) but
+     * stays a switch so it can be dialled off per-environment during calibration.
+     */
+    public static class Momentum {
+        private boolean entryShapingEnabled = true;                 // master on/off for E1/E2/E3/E4
+        private BigDecimal sellFloor = new BigDecimal("1.0");        // E1: ivrv < floor → NO_TRADE
+        private BigDecimal baseShift = new BigDecimal("150");        // E4: RangeShift = baseShift × (RV/IV)
+        private BigDecimal minShift  = new BigDecimal("100");        // E4 clamp floor (pts)
+        private BigDecimal maxShift  = new BigDecimal("300");        // E4 clamp ceiling (pts)
+
+        public boolean isEntryShapingEnabled() { return entryShapingEnabled; }
+        public void setEntryShapingEnabled(boolean v) { this.entryShapingEnabled = v; }
+        public BigDecimal getSellFloor() { return sellFloor; }
+        public void setSellFloor(BigDecimal v) { this.sellFloor = v; }
+        public BigDecimal getBaseShift() { return baseShift; }
+        public void setBaseShift(BigDecimal v) { this.baseShift = v; }
+        public BigDecimal getMinShift() { return minShift; }
+        public void setMinShift(BigDecimal v) { this.minShift = v; }
+        public BigDecimal getMaxShift() { return maxShift; }
+        public void setMaxShift(BigDecimal v) { this.maxShift = v; }
+    }
 
     public static class Upstox {
         private String baseUrl = "https://api.upstox.com";
@@ -87,4 +113,6 @@ public class TradingConfig {
     public void setHardGateEnabled(boolean v) { this.hardGateEnabled = v; }
     public Upstox getUpstox() { return upstox; }
     public void setUpstox(Upstox upstox) { this.upstox = upstox; }
+    public Momentum getMomentum() { return momentum; }
+    public void setMomentum(Momentum momentum) { this.momentum = momentum; }
 }

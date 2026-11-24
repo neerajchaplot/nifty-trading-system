@@ -17,5 +17,6 @@ public record TradeMonitorData(
         String marketContextJson,
         String tradeCode,
         LocalDate expiryDate,
-        String entryFillsJson   // trades.entry_fills — written by Agent5; used to seed monitor_config
+        String entryFillsJson,    // trades.entry_fills — written by Agent5; used to seed monitor_config
+        UUID agent1SignalId       // trades.agent1_signal_id — entry signal, for the C5 deviation flag
 ) {}

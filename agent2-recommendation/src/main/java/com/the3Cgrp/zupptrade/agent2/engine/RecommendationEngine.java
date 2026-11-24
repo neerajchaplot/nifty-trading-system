@@ -1,6 +1,7 @@
 package com.the3Cgrp.zupptrade.agent2.engine;
 
 import com.the3Cgrp.zupptrade.agent2.engine.layer1.StrategySelector;
+import com.the3Cgrp.zupptrade.agent2.engine.layer2.AsymmetricCondorShaper;
 import com.the3Cgrp.zupptrade.agent2.engine.layer2.ExpectedMoveCalculator;
 import com.the3Cgrp.zupptrade.agent2.engine.layer3.StrikeSelector;
 import com.the3Cgrp.zupptrade.agent2.engine.layer4.GateValidator;
@@ -23,17 +24,20 @@ public class RecommendationEngine {
 
     private final StrategySelector strategySelector;
     private final ExpectedMoveCalculator expectedMoveCalculator;
+    private final AsymmetricCondorShaper asymmetricCondorShaper;
     private final StrikeSelector strikeSelector;
     private final GateValidator gateValidator;
     private final PositionSizer positionSizer;
 
     public RecommendationEngine(StrategySelector strategySelector,
                                 ExpectedMoveCalculator expectedMoveCalculator,
+                                AsymmetricCondorShaper asymmetricCondorShaper,
                                 StrikeSelector strikeSelector,
                                 GateValidator gateValidator,
                                 PositionSizer positionSizer) {
         this.strategySelector = strategySelector;
         this.expectedMoveCalculator = expectedMoveCalculator;
+        this.asymmetricCondorShaper = asymmetricCondorShaper;
         this.strikeSelector = strikeSelector;
         this.gateValidator = gateValidator;
         this.positionSizer = positionSizer;
@@ -52,6 +56,8 @@ public class RecommendationEngine {
         // The service layer converts skipDecision → REJECTED (prod) or PENDING_CONFIRM (testing).
 
         expectedMoveCalculator.execute(ctx);
+        // E3/E4 — shape the condor asymmetrically when a momentum shift is present (no-op otherwise).
+        asymmetricCondorShaper.execute(ctx);
         strikeSelector.execute(ctx);
         gateValidator.execute(ctx);
 

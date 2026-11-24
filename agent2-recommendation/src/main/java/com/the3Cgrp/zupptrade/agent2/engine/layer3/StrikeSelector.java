@@ -59,7 +59,11 @@ public class StrikeSelector {
     }
 
     private void selectCreditPutSpread(RecommendationContext ctx) {
-        BigDecimal boundary = ctx.getSpot().subtract(ctx.getOneFourSdBoundary());
+        // Per-wing boundary (E3): putBoundary == oneFourSdBoundary for verticals / symmetric condors;
+        // widened by the AsymmetricCondorShaper on a SHIFT_DOWN. Falls back to the symmetric base
+        // for any path that did not seed the wings.
+        BigDecimal wing = ctx.getPutBoundary() != null ? ctx.getPutBoundary() : ctx.getOneFourSdBoundary();
+        BigDecimal boundary = ctx.getSpot().subtract(wing);
         int targetShortStrike = roundToNearest50(boundary.intValue(), false); // round down — go more OTM
 
         List<StrikeData> puts = ctx.getOptionChainData().puts();
@@ -89,7 +93,11 @@ public class StrikeSelector {
     }
 
     private void selectCreditCallSpread(RecommendationContext ctx) {
-        BigDecimal boundary = ctx.getSpot().add(ctx.getOneFourSdBoundary());
+        // Per-wing boundary (E3): callBoundary == oneFourSdBoundary for verticals / symmetric condors;
+        // widened by the AsymmetricCondorShaper on a SHIFT_UP. Falls back to the symmetric base
+        // for any path that did not seed the wings.
+        BigDecimal wing = ctx.getCallBoundary() != null ? ctx.getCallBoundary() : ctx.getOneFourSdBoundary();
+        BigDecimal boundary = ctx.getSpot().add(wing);
         int targetShortStrike = roundToNearest50(boundary.intValue(), true); // round up — go more OTM
 
         List<StrikeData> calls = ctx.getOptionChainData().calls();

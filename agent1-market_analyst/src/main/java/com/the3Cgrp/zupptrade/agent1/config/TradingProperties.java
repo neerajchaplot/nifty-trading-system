@@ -18,6 +18,31 @@ public class TradingProperties {
     private Confidence confidence = new Confidence();
     private VixModifier vixModifier = new VixModifier();
     private AdxModifier adxModifier = new AdxModifier();
+    private Momentum momentum = new Momentum();
+
+    /**
+     * MomentumShift + realized-vol thresholds (SPEC_MOMENTUM_RVIV_REGIME_FEATURE §A1/§D).
+     * Calibration-pending starting values; each is config so backtesting can tune it.
+     */
+    public static class Momentum {
+        /** ADX chop floor — below this the market is choppy, no shift confirmed. */
+        private BigDecimal adxFloor = new BigDecimal("18");
+        /** Consecutive top/bottom-third closes required (2 = two strong sessions). */
+        private int minConsecutiveStrongCloses = 2;
+        /** A "strong" close sits in the top (up) / bottom (down) this-fraction of the day range. */
+        private BigDecimal strongCloseTopFraction = new BigDecimal("0.6667");
+        /** Lookback (trading days) for the Parkinson realized-vol estimate. */
+        private int rvLookbackDays = 5;
+
+        public BigDecimal getAdxFloor() { return adxFloor; }
+        public void setAdxFloor(BigDecimal v) { this.adxFloor = v; }
+        public int getMinConsecutiveStrongCloses() { return minConsecutiveStrongCloses; }
+        public void setMinConsecutiveStrongCloses(int v) { this.minConsecutiveStrongCloses = v; }
+        public BigDecimal getStrongCloseTopFraction() { return strongCloseTopFraction; }
+        public void setStrongCloseTopFraction(BigDecimal v) { this.strongCloseTopFraction = v; }
+        public int getRvLookbackDays() { return rvLookbackDays; }
+        public void setRvLookbackDays(int v) { this.rvLookbackDays = v; }
+    }
 
     public static class Vix {
         private BigDecimal lowThreshold = new BigDecimal("13.0");
@@ -173,4 +198,6 @@ public class TradingProperties {
     public void setVixModifier(VixModifier v) { this.vixModifier = v; }
     public AdxModifier getAdxModifier() { return adxModifier; }
     public void setAdxModifier(AdxModifier v) { this.adxModifier = v; }
+    public Momentum getMomentum() { return momentum; }
+    public void setMomentum(Momentum v) { this.momentum = v; }
 }

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonRawValue;
 import com.the3Cgrp.zupptrade.shared.enums.Bias;
 import com.the3Cgrp.zupptrade.shared.enums.Confidence;
+import com.the3Cgrp.zupptrade.shared.enums.MomentumShift;
 import com.the3Cgrp.zupptrade.shared.enums.Strength;
 import com.the3Cgrp.zupptrade.shared.enums.VixRegime;
 
@@ -35,5 +36,8 @@ public record Agent1SignalDto(
         // Nifty 50 spot captured at scoring time (last close when market is shut).
         BigDecimal spot,
         // Plain-English "why" for this signal — shown behind the market-strip help icon.
-        String explanation
+        String explanation,
+        // Momentum-shift + realized vol (SPEC_MOMENTUM_RVIV_REGIME_FEATURE §A3).
+        MomentumShift momentumShift,
+        BigDecimal realizedVol5dParkinson
 ) {}

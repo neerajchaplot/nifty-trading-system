@@ -37,6 +37,12 @@ public class StrategySelector {
 
         StrategySelection selection = select(bias, strength, vixRegime, ivRegime, confidence);
 
+        // Momentum-Shift + RV/IV entry shaping (SPEC_MOMENTUM_RVIV_REGIME_FEATURE §B6 steps 2–3):
+        // E2 neutralizes a directional credit the momentum has turned against → Iron Condor;
+        // E1 refuses to sell premium when IV/RV is inverted. Stashes momentumShift/rv/ivrv on ctx
+        // for the AsymmetricCondorShaper (E3/E4), the single source of the IV/RV division (§A4).
+        selection = applyMomentumEntryShaping(ctx, selection, bias, strength);
+
         // HARD NO_TRADE (VIX EXTREME, or LOW-confidence directional credit): mark skipDecision and
         // run a fallback strategy only so the card shows numbers. The service layer converts
         // skipDecision → REJECTED in production, PENDING_CONFIRM in testing mode (hardGateEnabled=false).
@@ -71,6 +77,78 @@ public class StrategySelector {
                 kv("ivRegime", ivRegime),
                 kv("strategy", selection.strategy()),
                 kv("spreadDirection", selection.spreadDirection()));
+    }
+
+    /**
+     * E2 + E1 — momentum entry shaping. Always stashes {momentumShift, rv, ivrv} on the context
+     * (even when shaping is disabled) so downstream audit/UI can read them. When enabled:
+     *   E2: a directional credit the momentum has turned against is neutralized to IRON_CONDOR.
+     *   E1: any credit-SELL strategy with ivrv &lt; sellFloor is refused — skipDecision=true with a
+     *       human-readable reason, KEEPING the chosen credit strategy so the card still shows real
+     *       legs and remains override-confirmable (routed to REJECTED exactly like a gate failure).
+     * ivrv = live ATM IV ÷ RV. When RV is absent (Agent 1 had insufficient history) ivrv is null and
+     * E1 fails open — missing data never blocks a trade (CLAUDE.md data-gap rule).
+     */
+    private StrategySelection applyMomentumEntryShaping(RecommendationContext ctx,
+                                                        StrategySelection selection,
+                                                        Bias bias, Strength strength) {
+        TradingConfig.Momentum cfg = config.getMomentum();
+        MomentumShift shift = ctx.getSignal().getMomentumShift();
+        if (shift == null) shift = MomentumShift.NONE;
+
+        java.math.BigDecimal rv = ctx.getSignal().getRealizedVol5dParkinson();
+        java.math.BigDecimal iv = resolveIv(ctx);
+        java.math.BigDecimal ivrv = (rv != null && rv.signum() > 0 && iv != null && iv.signum() > 0)
+                ? iv.divide(rv, 4, java.math.RoundingMode.HALF_UP)
+                : null;
+
+        ctx.setMomentumShift(shift);
+        ctx.setRealizedVol(rv);
+        ctx.setIvrv(ivrv);
+
+        if (!cfg.isEntryShapingEnabled()) {
+            return selection;
+        }
+
+        // ── E2 — contrary momentum neutralizes a directional credit to a condor ──
+        Strategy strat = selection.strategy();
+        if (strat == Strategy.BULL_PUT_SPREAD && shift == MomentumShift.SHIFT_DOWN) {
+            selection = new StrategySelection(Strategy.IRON_CONDOR, SpreadDirection.CREDIT);
+            log.info("layer1.momentum.e2.neutralize",
+                    kv("from", Strategy.BULL_PUT_SPREAD), kv("to", Strategy.IRON_CONDOR),
+                    kv("momentumShift", shift), kv("reason", "bullish_credit_vs_down_shift"));
+        } else if (strat == Strategy.BEAR_CALL_SPREAD && shift == MomentumShift.SHIFT_UP) {
+            selection = new StrategySelection(Strategy.IRON_CONDOR, SpreadDirection.CREDIT);
+            log.info("layer1.momentum.e2.neutralize",
+                    kv("from", Strategy.BEAR_CALL_SPREAD), kv("to", Strategy.IRON_CONDOR),
+                    kv("momentumShift", shift), kv("reason", "bearish_credit_vs_up_shift"));
+        }
+
+        // ── E1 — IV/RV sell gate on the (post-E2) credit strategy ──
+        if (selection.strategy().isCredit() && ivrv != null
+                && ivrv.compareTo(cfg.getSellFloor()) < 0) {
+            ctx.setSkipDecision(true);
+            ctx.setSkipReason(formatE1Reason(ivrv, cfg.getSellFloor()));
+            log.info("layer1.momentum.e1.block",
+                    kv("strategy", selection.strategy()),
+                    kv("ivrv", ivrv), kv("sellFloor", cfg.getSellFloor()),
+                    kv("momentumShift", shift),
+                    kv("note", "kept_strategy_for_override_card"));
+            // Keep the chosen credit strategy — skipDecision routes it to REJECTED but the card
+            // still renders real legs the user can override-confirm, like any gate-failed trade.
+        }
+
+        return selection;
+    }
+
+    /**
+     * E1 block reason surfaced on the trade card and persisted to trades.close_reason.
+     * Kept compact: "SKIP_DECISION:" + this must fit the VARCHAR(100) close_reason column.
+     */
+    private String formatE1Reason(java.math.BigDecimal ivrv, java.math.BigDecimal floor) {
+        return "IV/RV " + ivrv.setScale(2, java.math.RoundingMode.HALF_UP)
+                + " < " + floor.setScale(2, java.math.RoundingMode.HALF_UP)
+                + " - options underpriced vs realised move; premium not worth selling";
     }
 
     private StrategySelection select(Bias bias, Strength strength, VixRegime vixRegime,

@@ -60,6 +60,30 @@ public class MonitoringProperties {
     private int    marketCloseHour     = 15;
     private int    marketCloseMinute   = 30;
 
+    // 3:10 PM Momentum-Shift + RV/IV regime guard (SPEC_MOMENTUM_RVIV_REGIME_FEATURE Part C).
+    // Evaluated ONCE/day in the trigger window (RV is a 5-day number; momentum is daily-bar —
+    // sampling every 5 min manufactures false signals). enabled defaults TRUE (owner hard-on) but
+    // stays a switch. sellFloor only flavours the exit reason in Phase 1 (both branches exit).
+    private boolean    regimeGuardEnabled        = true;
+    private int        regimeGuardTriggerHour    = 15;
+    private int        regimeGuardTriggerMinute  = 10;
+    private int        regimeGuardWindowMinutes  = 5;    // one monitoring cycle
+    private BigDecimal regimeGuardSellFloor      = new BigDecimal("1.0");
+    private BigDecimal regimeDeviationThreshold  = new BigDecimal("0.25"); // |todayComposite − entryComposite|
+
+    public boolean isRegimeGuardEnabled()              { return regimeGuardEnabled; }
+    public void setRegimeGuardEnabled(boolean v)       { this.regimeGuardEnabled = v; }
+    public int getRegimeGuardTriggerHour()             { return regimeGuardTriggerHour; }
+    public void setRegimeGuardTriggerHour(int v)       { this.regimeGuardTriggerHour = v; }
+    public int getRegimeGuardTriggerMinute()           { return regimeGuardTriggerMinute; }
+    public void setRegimeGuardTriggerMinute(int v)     { this.regimeGuardTriggerMinute = v; }
+    public int getRegimeGuardWindowMinutes()           { return regimeGuardWindowMinutes; }
+    public void setRegimeGuardWindowMinutes(int v)     { this.regimeGuardWindowMinutes = v; }
+    public BigDecimal getRegimeGuardSellFloor()        { return regimeGuardSellFloor; }
+    public void setRegimeGuardSellFloor(BigDecimal v)  { this.regimeGuardSellFloor = v; }
+    public BigDecimal getRegimeDeviationThreshold()        { return regimeDeviationThreshold; }
+    public void setRegimeDeviationThreshold(BigDecimal v)  { this.regimeDeviationThreshold = v; }
+
     public BigDecimal getVixExtremeThreshold()  { return vixExtremeThreshold; }
     public void setVixExtremeThreshold(BigDecimal v) { this.vixExtremeThreshold = v; }
 

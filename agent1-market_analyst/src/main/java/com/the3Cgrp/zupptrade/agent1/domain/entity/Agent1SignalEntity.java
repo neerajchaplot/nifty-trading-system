@@ -70,6 +70,15 @@ public class Agent1SignalEntity {
     @Column(name = "commentary_divergence", nullable = false)
     private Boolean commentaryDivergence = false;
 
+    // Momentum-shift + realized vol (SPEC_MOMENTUM_RVIV_REGIME_FEATURE §A3).
+    @Enumerated(EnumType.STRING)
+    @Column(name = "momentum_shift", nullable = false, length = 12)
+    private com.the3Cgrp.zupptrade.shared.enums.MomentumShift momentumShift =
+            com.the3Cgrp.zupptrade.shared.enums.MomentumShift.NONE;
+
+    @Column(name = "realized_vol_5d_parkinson", precision = 8, scale = 5)
+    private BigDecimal realizedVol5dParkinson;
+
     /** Plain-English "why" for this signal (deterministic; shown behind the UI help icon). */
     @Column(name = "explanation", columnDefinition = "text")
     private String explanation;
@@ -128,6 +137,10 @@ public class Agent1SignalEntity {
     public void setScoreBreakdown(String v) { this.scoreBreakdown = v; }
     public Boolean getCommentaryDivergence() { return commentaryDivergence; }
     public void setCommentaryDivergence(Boolean v) { this.commentaryDivergence = v; }
+    public com.the3Cgrp.zupptrade.shared.enums.MomentumShift getMomentumShift() { return momentumShift; }
+    public void setMomentumShift(com.the3Cgrp.zupptrade.shared.enums.MomentumShift v) { this.momentumShift = v; }
+    public BigDecimal getRealizedVol5dParkinson() { return realizedVol5dParkinson; }
+    public void setRealizedVol5dParkinson(BigDecimal v) { this.realizedVol5dParkinson = v; }
     public String getExplanation() { return explanation; }
     public void setExplanation(String v) { this.explanation = v; }
     public String getKeyLevels() { return keyLevels; }

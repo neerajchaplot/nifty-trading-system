@@ -36,5 +36,9 @@ public enum ThresholdHit {
 
     // Expiry day (DTE=0) — proximity-based, replaces PoP ladder
     EXPIRY_DAY_PROXIMITY_EXIT,
-    EXPIRY_DAY_PROXIMITY_WATCH
+    EXPIRY_DAY_PROXIMITY_WATCH,
+
+    // 3:10 PM Momentum-Shift + RV/IV regime guard (SPEC_MOMENTUM_RVIV_REGIME_FEATURE Part C):
+    // the regime has turned against a held credit wing → exit flat before the overnight carry.
+    REGIME_GUARD_EXIT
 }

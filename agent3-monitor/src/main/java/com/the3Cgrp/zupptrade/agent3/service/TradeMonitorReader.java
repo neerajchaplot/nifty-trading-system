@@ -20,27 +20,27 @@ import java.util.UUID;
 @Service
 public class TradeMonitorReader {
 
+    private static final String COLS =
+            "id, user_profile_id, status, monitor_config, entry_fills, market_context, trade_code, expiry_date, agent1_signal_id";
+
     private static final String SELECT_BY_ID =
-            "SELECT id, user_profile_id, status, monitor_config, entry_fills, market_context, trade_code, expiry_date " +
-            "FROM trades WHERE id = ?";
+            "SELECT " + COLS + " FROM trades WHERE id = ?";
 
     private static final String SELECT_ALL_ACTIVE =
-            "SELECT id, user_profile_id, status, monitor_config, entry_fills, market_context, trade_code, expiry_date " +
-            "FROM trades WHERE status IN ('ACTIVE', 'EXIT_FAILED')";
+            "SELECT " + COLS + " FROM trades WHERE status IN ('ACTIVE', 'EXIT_FAILED')";
 
     // UI-facing variant (Phase 5): same rows, scoped to the caller. Null-tolerant scope —
     // NULL (admin) returns all; otherwise only that owner's trades. Never used by the scheduler.
     private static final String SELECT_ACTIVE_FOR_USER =
-            "SELECT id, user_profile_id, status, monitor_config, entry_fills, market_context, trade_code, expiry_date " +
-            "FROM trades WHERE status IN ('ACTIVE', 'EXIT_FAILED') " +
+            "SELECT " + COLS + " FROM trades WHERE status IN ('ACTIVE', 'EXIT_FAILED') " +
             "AND (CAST(? AS UUID) IS NULL OR user_profile_id = CAST(? AS UUID))";
 
     // Trades past their expiry date with P&L not yet computed — candidates for the expiry sweep.
     // Includes EXIT_FAILED: an exit that failed can never complete on expired instruments (the exchange
     // has already settled them), so these must be settled at intrinsic value, not retried forever.
     private static final String SELECT_EXPIRED_ACTIVE =
-            "SELECT id, user_profile_id, status, monitor_config, entry_fills, market_context, trade_code, expiry_date " +
-            "FROM trades WHERE status IN ('ACTIVE', 'EXIT_FAILED') AND expiry_date < CURRENT_DATE AND actual_pnl IS NULL";
+            "SELECT " + COLS + " FROM trades WHERE status IN ('ACTIVE', 'EXIT_FAILED') " +
+            "AND expiry_date < CURRENT_DATE AND actual_pnl IS NULL";
 
     private static final RowMapper<TradeMonitorData> ROW_MAPPER = (rs, rowNum) -> mapRow(rs);
 
@@ -91,6 +91,7 @@ public class TradeMonitorReader {
 
     private static TradeMonitorData mapRow(ResultSet rs) throws SQLException {
         String profileIdStr = rs.getString("user_profile_id");
+        String signalIdStr  = rs.getString("agent1_signal_id");
         return new TradeMonitorData(
                 UUID.fromString(rs.getString("id")),
                 profileIdStr != null ? UUID.fromString(profileIdStr) : null,
@@ -99,7 +100,8 @@ public class TradeMonitorReader {
                 rs.getString("market_context"),
                 rs.getString("trade_code"),
                 rs.getObject("expiry_date", LocalDate.class),
-                rs.getString("entry_fills")
+                rs.getString("entry_fills"),
+                signalIdStr != null ? UUID.fromString(signalIdStr) : null
         );
     }
 }

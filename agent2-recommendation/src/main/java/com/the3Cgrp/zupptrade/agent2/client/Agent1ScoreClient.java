@@ -59,7 +59,8 @@ public class Agent1ScoreClient {
             log.info("agent2.agent1.score.ok", kv("signalId", r.id()),
                     kv("bias", r.bias()), kv("confidence", r.confidence()));
             return new Agent1SignalDto(r.id(), null, null, r.bias(), r.strength(), null,
-                    r.confidenceScore(), r.confidence(), null, null, null, null, null, null, null, null, null);
+                    r.confidenceScore(), r.confidence(), null, null, null, null, null, null, null, null, null,
+                    null, null);
         } catch (RuntimeException e) {
             log.error("agent2.agent1.score.failed error={}", e.getMessage(), e);
             throw new IllegalStateException("Agent 1 scoring failed: " + e.getMessage(), e);

@@ -11,6 +11,7 @@ import com.the3Cgrp.zupptrade.agent2.domain.entity.UserProfileEntity;
 import com.the3Cgrp.zupptrade.agent2.engine.RecommendationContext;
 import com.the3Cgrp.zupptrade.agent2.engine.RecommendationEngine;
 import com.the3Cgrp.zupptrade.agent2.engine.layer1.StrategySelector;
+import com.the3Cgrp.zupptrade.agent2.engine.layer2.AsymmetricCondorShaper;
 import com.the3Cgrp.zupptrade.agent2.engine.layer2.ExpectedMoveCalculator;
 import com.the3Cgrp.zupptrade.agent2.engine.layer3.StrikeSelector;
 import com.the3Cgrp.zupptrade.agent2.engine.layer4.GateValidator;
@@ -58,6 +59,7 @@ class RecommendationScenarioTest {
         engine = new RecommendationEngine(
                 new StrategySelector(config),
                 new ExpectedMoveCalculator(new BlackScholesCalculator()),
+                new AsymmetricCondorShaper(config),
                 new StrikeSelector(config),
                 gateValidator,
                 new PositionSizer(gateValidator, config)

@@ -98,6 +98,14 @@ public class MonitorActionRouter {
             bound = true;
         }
         try {
+            // C5 deviation flag — informational notify, independent of the action (fires even on HOLD).
+            if (response.regimeDeviationFlag()) {
+                log.info("agent3.regime_guard.deviation tradeId={} tradeCode={}",
+                        trade.tradeId(), trade.tradeCode());
+                alertService.warning(trade.tradeId(), "regime_deviation",
+                        "Trade " + trade.tradeCode() + " — the Agent 1 market signal has moved materially " +
+                        "since entry. Review whether the position still fits the current regime.");
+            }
             switch (response.action()) {
                 case HOLD, WATCH -> { /* normal — already logged by evaluation service */ }
 
@@ -202,6 +210,13 @@ public class MonitorActionRouter {
             // Agent 5 set the trade to CLOSED — log confirmation
             log.info("agent3.exit.success tradeId={} tradeCode={} reason='{}'",
                     tradeId, trade.tradeCode(), response.reason());
+            // "EXIT + alert" (Part C §C4): a 3:10 regime-guard exit is not a loss stop — tell the user
+            // why we stood aside flat and prompt a fresh look, so the exit is not mistaken for an error.
+            if (response.thresholdHit() == com.the3Cgrp.zupptrade.shared.enums.ThresholdHit.REGIME_GUARD_EXIT) {
+                alertService.warning(tradeId, "regime_guard_exit",
+                        "Trade " + trade.tradeCode() + " exited flat at 3:10 — the momentum regime turned " +
+                        "against the held wing before the overnight carry. Review a fresh trade.");
+            }
         }
     }
 

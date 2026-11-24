@@ -43,9 +43,21 @@ public class RecommendationContext {
     private SpreadDirection spreadDirection;
     private IvRegime ivRegime;
 
+    // ── Momentum / RV-IV regime (SPEC_MOMENTUM_RVIV_REGIME_FEATURE Part B) ──
+    // Stashed once by StrategySelector (single source of truth, spec §A4) and reused by the
+    // AsymmetricCondorShaper. momentumShift/rv ride on the Agent 1 signal; ivrv = atmIv / rv.
+    private com.the3Cgrp.zupptrade.shared.enums.MomentumShift momentumShift;
+    private BigDecimal realizedVol;   // 5-day Parkinson RV (annualized decimal) from the signal
+    private BigDecimal ivrv;          // live ATM IV ÷ RV; null when RV unavailable (E1 fails open)
+
     // ── Layer 2: Expected Move ──────────────────────────────────────────────
     private BigDecimal expectedMove;        // 1 SD
-    private BigDecimal oneFourSdBoundary;   // 1.4 SD — used for short strike target
+    private BigDecimal oneFourSdBoundary;   // 1.4 SD — symmetric base boundary (kept for display/divergence)
+    // Per-wing boundaries (spec E3). Seeded = oneFourSdBoundary by ExpectedMoveCalculator; the
+    // AsymmetricCondorShaper pushes the threatened wing out. StrikeSelector reads these per side.
+    private BigDecimal callBoundary;
+    private BigDecimal putBoundary;
+    private BigDecimal rangeShift;          // E4 magnitude applied to the threatened wing (audit)
     private BigDecimal marketExpectedMove;  // ATM straddle cross-check
 
     // ── Layer 3: Strike Selection ───────────────────────────────────────────
@@ -128,10 +140,22 @@ public class RecommendationContext {
     public void setSpreadDirection(SpreadDirection spreadDirection) { this.spreadDirection = spreadDirection; }
     public IvRegime getIvRegime() { return ivRegime; }
     public void setIvRegime(IvRegime ivRegime) { this.ivRegime = ivRegime; }
+    public com.the3Cgrp.zupptrade.shared.enums.MomentumShift getMomentumShift() { return momentumShift; }
+    public void setMomentumShift(com.the3Cgrp.zupptrade.shared.enums.MomentumShift momentumShift) { this.momentumShift = momentumShift; }
+    public BigDecimal getRealizedVol() { return realizedVol; }
+    public void setRealizedVol(BigDecimal realizedVol) { this.realizedVol = realizedVol; }
+    public BigDecimal getIvrv() { return ivrv; }
+    public void setIvrv(BigDecimal ivrv) { this.ivrv = ivrv; }
     public BigDecimal getExpectedMove() { return expectedMove; }
     public void setExpectedMove(BigDecimal expectedMove) { this.expectedMove = expectedMove; }
     public BigDecimal getOneFourSdBoundary() { return oneFourSdBoundary; }
     public void setOneFourSdBoundary(BigDecimal oneFourSdBoundary) { this.oneFourSdBoundary = oneFourSdBoundary; }
+    public BigDecimal getCallBoundary() { return callBoundary; }
+    public void setCallBoundary(BigDecimal callBoundary) { this.callBoundary = callBoundary; }
+    public BigDecimal getPutBoundary() { return putBoundary; }
+    public void setPutBoundary(BigDecimal putBoundary) { this.putBoundary = putBoundary; }
+    public BigDecimal getRangeShift() { return rangeShift; }
+    public void setRangeShift(BigDecimal rangeShift) { this.rangeShift = rangeShift; }
     public BigDecimal getMarketExpectedMove() { return marketExpectedMove; }
     public void setMarketExpectedMove(BigDecimal marketExpectedMove) { this.marketExpectedMove = marketExpectedMove; }
     public TradeLegDto getShortLeg() { return shortLeg; }

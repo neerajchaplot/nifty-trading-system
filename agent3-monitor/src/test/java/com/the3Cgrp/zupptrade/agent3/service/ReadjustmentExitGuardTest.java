@@ -86,4 +86,23 @@ class ReadjustmentExitGuardTest {
     void nullResult_returnsNull() {
         assertThat(MonitorEvaluationService.applyReadjustmentExitGuard(null, true, 0)).isNull();
     }
+
+    // ── 3:10 regime-guard adverse shift — third downgrade condition (Part C §C4) ──
+
+    @Test
+    @DisplayName("Regime-guard adverse shift: READJUST → EXIT even for a normal trade at DTE>0")
+    void regimeGuardAdverse_readjust_downgradedToExit() {
+        EvaluationResult out = MonitorEvaluationService.applyReadjustmentExitGuard(
+                result(MonitorAction.READJUST), false, 3, true);
+        assertThat(out.action()).isEqualTo(MonitorAction.EXIT);
+        assertThat(out.reason()).contains("3:10 regime guard adverse shift");
+    }
+
+    @Test
+    @DisplayName("No adverse shift (4-arg false): behaves exactly like the 3-arg overload")
+    void noAdverse_readjust_unchanged() {
+        EvaluationResult in = result(MonitorAction.READJUST);
+        EvaluationResult out = MonitorEvaluationService.applyReadjustmentExitGuard(in, false, 3, false);
+        assertThat(out).isSameAs(in);
+    }
 }

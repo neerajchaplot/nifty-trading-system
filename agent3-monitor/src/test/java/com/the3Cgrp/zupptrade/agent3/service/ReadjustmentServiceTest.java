@@ -366,7 +366,7 @@ class ReadjustmentServiceTest {
         // TradeMonitorData with null userProfileId — means DB inconsistency
         TradeMonitorData trade = new TradeMonitorData(
                 OLD_TRADE_ID, null /* no profile */, TradeStatus.ACTIVE,
-                null, null, "TRD-001", LocalDate.now().plusDays(5), null);
+                null, null, "TRD-001", LocalDate.now().plusDays(5), null, null);
         MonitorConfigDto config = creditConfig();
         EvaluationResponse response = evaluationResponse(new BigDecimal("18.0"));
 
@@ -505,7 +505,7 @@ class ReadjustmentServiceTest {
     private TradeMonitorData tradeMock(LocalDate expiryDate) {
         return new TradeMonitorData(
                 OLD_TRADE_ID, USER_PROFILE_ID, TradeStatus.ACTIVE,
-                null, null, "TRD-TEST", expiryDate, null);
+                null, null, "TRD-TEST", expiryDate, null, null);
     }
 
     private MonitorConfigDto creditConfig() {

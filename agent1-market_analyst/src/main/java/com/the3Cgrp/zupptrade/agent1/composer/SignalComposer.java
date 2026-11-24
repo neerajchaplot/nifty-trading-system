@@ -116,6 +116,16 @@ public class SignalComposer {
         entity.setVixRegime(inputs.getVixRegime());
         entity.setVixDirection(vixDirection);
         entity.setCommentaryDivergence(commentaryDivergence);
+
+        // Momentum-shift + realized vol (SPEC_MOMENTUM_RVIV_REGIME_FEATURE §A3). A directional read
+        // only — the ADX ×modifier confidence pipeline above is deliberately unchanged.
+        var ind = inputs.getIndicators();
+        entity.setMomentumShift(ind.momentumShift() != null ? ind.momentumShift()
+                : com.the3Cgrp.zupptrade.shared.enums.MomentumShift.NONE);
+        entity.setRealizedVol5dParkinson(ind.realizedVol5dParkinson());
+        log.info("agent1.composer momentum_shift={} realized_vol_5d_parkinson={}",
+                entity.getMomentumShift(), entity.getRealizedVol5dParkinson());
+
         entity.setStatus("ACTIVE");
         return entity;
     }

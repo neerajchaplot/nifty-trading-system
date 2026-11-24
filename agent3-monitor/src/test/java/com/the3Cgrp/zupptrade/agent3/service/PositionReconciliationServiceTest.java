@@ -90,7 +90,7 @@ class PositionReconciliationServiceTest {
         TradeMonitorData trade = new TradeMonitorData(
                 tradeId, null, TradeStatus.ACTIVE,
                 null,  // monitorConfigJson is null
-                null, "TEST001", LocalDate.now(), null);
+                null, "TEST001", LocalDate.now(), null, null);
 
         Map<String, Integer> positions = Map.of(KEY_SHORT, 0, KEY_LONG, 0);
         Set<UUID> result = service.reconcile(List.of(trade), positions);
@@ -311,7 +311,7 @@ class PositionReconciliationServiceTest {
         return new TradeMonitorData(
                 tradeId, null, TradeStatus.ACTIVE,
                 configJson, null, "ZUPP_" + tradeId.toString().substring(0, 8).toUpperCase(),
-                LocalDate.now().plusDays(3), null);
+                LocalDate.now().plusDays(3), null, null);
     }
 
     private void stubTwoLegConfig(String configKey) {

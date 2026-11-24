@@ -62,6 +62,11 @@ public class ExpectedMoveCalculator {
         ctx.setOneFourSdBoundary(oneFourBoundary);
         ctx.setMarketExpectedMove(straddleMove);
 
+        // Seed BOTH wing boundaries from the symmetric base. The AsymmetricCondorShaper (E3) pushes
+        // the threatened wing out from here; verticals / symmetric condors read these unchanged.
+        ctx.setCallBoundary(ctx.getOneFourSdBoundary());
+        ctx.setPutBoundary(ctx.getOneFourSdBoundary());
+
         log.info("layer2.expected.move",
                 kv("spot", spot),
                 kv("atmIv", atmIv),

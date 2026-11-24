@@ -2,6 +2,7 @@ package com.the3Cgrp.zupptrade.agent2.domain.entity;
 
 import com.the3Cgrp.zupptrade.shared.enums.Bias;
 import com.the3Cgrp.zupptrade.shared.enums.Confidence;
+import com.the3Cgrp.zupptrade.shared.enums.MomentumShift;
 import com.the3Cgrp.zupptrade.shared.enums.Strength;
 import com.the3Cgrp.zupptrade.shared.enums.VixRegime;
 import jakarta.persistence.*;
@@ -75,6 +76,18 @@ public class Agent1SignalEntity {
     @Column(nullable = false, length = 10)
     private String status = "ACTIVE";
 
+    /**
+     * Momentum-Shift directional read emitted by Agent 1 (SHIFT_UP / SHIFT_DOWN / NONE).
+     * Read-only here — Agent 2 consumes it for entry shaping (E1/E2/E3). Written by Agent 1.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "momentum_shift", nullable = false, length = 12)
+    private MomentumShift momentumShift = MomentumShift.NONE;
+
+    /** 5-day Parkinson realized vol (annualized decimal) emitted by Agent 1. Read-only here. */
+    @Column(name = "realized_vol_5d_parkinson", precision = 8, scale = 5)
+    private BigDecimal realizedVol5dParkinson;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 
@@ -109,5 +122,9 @@ public class Agent1SignalEntity {
     public void setRawInputs(String rawInputs) { this.rawInputs = rawInputs; }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
+    public MomentumShift getMomentumShift() { return momentumShift; }
+    public void setMomentumShift(MomentumShift momentumShift) { this.momentumShift = momentumShift; }
+    public BigDecimal getRealizedVol5dParkinson() { return realizedVol5dParkinson; }
+    public void setRealizedVol5dParkinson(BigDecimal realizedVol5dParkinson) { this.realizedVol5dParkinson = realizedVol5dParkinson; }
     public LocalDateTime getCreatedAt() { return createdAt; }
 }
