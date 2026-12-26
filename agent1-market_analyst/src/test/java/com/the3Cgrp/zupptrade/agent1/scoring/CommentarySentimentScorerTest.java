@@ -1,6 +1,8 @@
 package com.the3Cgrp.zupptrade.agent1.scoring;
 
 import com.the3Cgrp.zupptrade.agent1.config.TradingProperties;
+import com.the3Cgrp.zupptrade.agent1.domain.model.MarketInputs;
+import com.the3Cgrp.zupptrade.agent1.domain.model.TierScore;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -69,6 +71,43 @@ class CommentarySentimentScorerTest {
     @Test
     void nullCommentary_returnsNeutral() {
         assertThat(scorer.voteCommentary(null)).isEqualTo(0);
+    }
+
+    // --- calculate(): Tier-4 average blending (default 80/20 commentary/news, continuous) ---
+
+    @Test
+    void noCommentary_usesRawMarketauxAtFaceValue() {
+        // Branch A unchanged: Marketaux alone, continuous.
+        TierScore s = scorer.calculate(inputs(bd("0.1856"), null));
+        assertThat(s.average()).isEqualByComparingTo(bd("0.1856"));
+    }
+
+    @Test
+    void bullishCommentaryWithMildPositiveNews_isCommentaryDominated() {
+        // 0.80*(+1) + 0.20*(+0.1856) = 0.8371 — the real 2026-11-24 case.
+        TierScore s = scorer.calculate(inputs(bd("0.1856"), "BULLISH"));
+        assertThat(s.average()).isEqualByComparingTo(bd("0.8371"));
+    }
+
+    @Test
+    void bullishCommentaryWithStrongOpposingNews_commentaryStillSurvives() {
+        // 0.80*(+1) + 0.20*(-0.80) = 0.64 — news leans against but cannot nullify commentary.
+        TierScore s = scorer.calculate(inputs(bd("-0.80"), "BULLISH"));
+        assertThat(s.average()).isEqualByComparingTo(bd("0.6400"));
+    }
+
+    @Test
+    void commentaryWithNoNews_usesCommentaryWeightOnly() {
+        // 0.80*(+1) + 0.20*(0) = 0.80 — null Marketaux contributes nothing.
+        TierScore s = scorer.calculate(inputs(null, "BULLISH"));
+        assertThat(s.average()).isEqualByComparingTo(bd("0.8000"));
+    }
+
+    private MarketInputs inputs(BigDecimal marketaux, String commentaryBias) {
+        return MarketInputs.builder()
+                .marketauxSentiment(marketaux)
+                .commentaryBias(commentaryBias)
+                .build();
     }
 
     private BigDecimal bd(String val) {

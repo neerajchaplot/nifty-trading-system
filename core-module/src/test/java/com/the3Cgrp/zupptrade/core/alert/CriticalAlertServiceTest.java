@@ -22,7 +22,7 @@ class CriticalAlertServiceTest {
     @Mock private JdbcTemplate jdbc;
 
     @Test
-    void record_insertsLiveRowWithTransparentJsonDetails() {
+    void record_insertsLiveRowWithOwnerAndTransparentJsonDetails() {
         CriticalAlertService svc = new CriticalAlertService(jdbc);
         UUID tradeId = UUID.randomUUID();
 
@@ -31,15 +31,23 @@ class CriticalAlertServiceTest {
 
         assertThat(alertId).isNotNull();
         verify(jdbc).update(
-                contains("INSERT INTO critical_alerts"),
-                any(UUID.class), eq(tradeId), eq("ambiguous placement failure"),
+                eq(CriticalAlertService.INSERT_SQL),
+                any(UUID.class), eq(tradeId), eq(tradeId), eq(tradeId), eq("ambiguous placement failure"),
                 argThat((String json) -> json.contains("ZUPP_ABCD") && json.contains("reconciled to flat")));
+    }
+
+    @Test
+    void insertSql_resolvesOwnerFromOptionsOrFuturesTrade() {
+        assertThat(CriticalAlertService.INSERT_SQL)
+                .contains("user_profile_id")
+                .contains("FROM trades WHERE id")
+                .contains("FROM trade_future_ledger WHERE id");
     }
 
     @Test
     void record_dbFailure_returnsNullAndNeverThrows() {
         CriticalAlertService svc = new CriticalAlertService(jdbc);
-        when(jdbc.update(anyString(), any(), any(), any(), any()))
+        when(jdbc.update(anyString(), any(), any(), any(), any(), any(), any()))
                 .thenThrow(new RuntimeException("db down"));
 
         UUID alertId = svc.record(UUID.randomUUID(), "reason", Map.of("k", "v"));

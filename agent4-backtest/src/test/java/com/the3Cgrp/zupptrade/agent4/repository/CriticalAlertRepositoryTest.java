@@ -57,7 +57,7 @@ class CriticalAlertRepositoryTest {
                 ArgumentMatchers.<Object>any(), ArgumentMatchers.<Object>any());
         verify(jdbc).queryForList(contains("LEFT JOIN zupptrade_dev.trade_future_ledger"),
                 ArgumentMatchers.<Object>any(), ArgumentMatchers.<Object>any());
-        verify(jdbc).queryForList(contains("COALESCE(t.user_profile_id, f.user_profile_id) = CAST(? AS UUID)"),
+        verify(jdbc).queryForList(contains("COALESCE(ca.user_profile_id, t.user_profile_id, f.user_profile_id) = CAST(? AS UUID)"),
                 ArgumentMatchers.<Object>any(), ArgumentMatchers.<Object>any());
         verify(jdbc).queryForList(contains("ca.status = 'LIVE'"),
                 ArgumentMatchers.<Object>any(), ArgumentMatchers.<Object>any());

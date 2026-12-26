@@ -32,7 +32,11 @@ import static net.logstash.logback.argument.StructuredArguments.kv;
  *   LIVE       → resolve realized P&L from the broker orders under the plan's tag (Σ SELL − Σ BUY
  *                over the flat round-trip). Unresolved round-trip → CRITICAL alert, left for review.
  *   SIMULATION → replay the day's 5-min candles from the fill time to find where the GTT OCO would
- *                have exited (target / stop / square-off) and book that realized P&L.
+ *                have exited (target / stop / square-off) and book that realized P&L. If the recorded
+ *                fill price never traded around the fill time, the plan is VOIDED (₹0) instead.
+ *
+ * The stop used is the slippage-shifted effective stop when Agent 3 recorded one (V129), else the
+ * planned stop.
  */
 @Service
 public class FuturesCloseService {
@@ -87,6 +91,19 @@ public class FuturesCloseService {
 
         ReplayResult r = candleReplay.replay(candles, plan.fillPrice, plan.target, plan.stop,
                 dir, plan.activatedAt, qty);
+
+        if (FuturesCandleReplay.NOT_FILLED.equals(r.closeReason())) {
+            // The recorded fill price never traded around the fill time: the position could not
+            // have existed. Void it (₹0, kept for audit, excluded from P&L stats) and alert loudly.
+            String reason = "Not filled - entry " + plan.fillPrice + " never traded";
+            bookVoided(planId, reason);
+            alertService.critical(planId, "futures_not_filled",
+                    "Simulated plan " + planId + " voided: the recorded fill " + plan.fillPrice
+                            + " never traded around " + plan.activatedAt + ". No P&L booked — check the entry logic.");
+            log.error("agent5.futures.voided_not_filled", kv("planId", planId),
+                    kv("fill", plan.fillPrice), kv("activatedAt", plan.activatedAt));
+            return new FuturesCloseResponse(planId, BigDecimal.ZERO, reason, "VOIDED", "Voided (not filled)");
+        }
 
         bookClosed(planId, r.realizedPnl(), r.closeReason());
         alertService.info(planId, "futures_closed",
@@ -145,6 +162,14 @@ public class FuturesCloseService {
                 """, realized, closeReason, planId);
     }
 
+    private void bookVoided(UUID planId, String closeReason) {
+        jdbc.update("""
+                UPDATE trade_future_ledger
+                SET status = 'VOIDED', realized_pnl = 0, close_reason = ?, closed_at = NOW(), updated_at = NOW()
+                WHERE id = ?
+                """, closeReason, planId);
+    }
+
     private FuturesCloseResponse unresolved(UUID planId, String tag, String detail) {
         String msg = "EOD close unresolved for plan " + planId + " (" + tag + "): " + detail
                 + ". Check the Upstox order book and close/settle manually.";
@@ -186,7 +211,8 @@ public class FuturesCloseService {
     private PlanRow readPlan(UUID planId) {
         try {
             return jdbc.queryForObject("""
-                    SELECT t.status, t.primary_arm, t.target_price, t.stop_price, t.fill_price,
+                    SELECT t.status, t.primary_arm, t.target_price,
+                           COALESCE(t.effective_stop_price, t.stop_price) AS stop_price, t.fill_price,
                            t.activated_at, (t.sizing->>'lots')::int AS lots, t.realized_pnl,
                            t.close_reason, up.account_mode
                     FROM trade_future_ledger t JOIN user_profiles up ON up.id = t.user_profile_id

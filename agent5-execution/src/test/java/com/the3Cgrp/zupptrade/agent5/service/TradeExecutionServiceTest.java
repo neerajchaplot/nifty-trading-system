@@ -137,6 +137,69 @@ class TradeExecutionServiceTest {
         assertThat(response.slippageMessage()).isNotBlank();
     }
 
+    // ── Trade-event alerts (emailed via the core outbox) ─────────────────────
+
+    @Test
+    void execute_filled_raisesEntryFilledOnce_noSlippageWarning() {
+        givenConfirmedTrade(EXPECTED_NET);
+        givenSufficientMargin();
+        givenPlacementAccepted();
+        givenOrderComplete(orderId(1), 75, new BigDecimal("24.80"));
+        givenOrderComplete(orderId(0), 75, new BigDecimal("50.50"));
+
+        service.execute(buildRequest());
+
+        verify(alertService).info(eq(TRADE_ID), eq("entry_filled"),
+                argThat((String m) -> m.contains("₹25.70/unit") && m.contains("ACTIVE")),
+                eq("entry_filled:" + TRADE_ID));
+        verify(alertService, never()).warning(any(), eq("slippage_alert"), anyString(), anyString());
+    }
+
+    @Test
+    void execute_slippage_raisesSlippageWarningOnce() {
+        givenConfirmedTrade(EXPECTED_NET);
+        givenSufficientMargin();
+        givenPlacementAccepted();
+        givenOrderComplete(orderId(1), 75, new BigDecimal("8.00"));
+        givenOrderComplete(orderId(0), 75, new BigDecimal("30.00"));
+
+        service.execute(buildRequest());
+
+        verify(alertService).info(eq(TRADE_ID), eq("entry_filled"), anyString(), eq("entry_filled:" + TRADE_ID));
+        verify(alertService).warning(eq(TRADE_ID), eq("slippage_alert"),
+                argThat((String m) -> m.contains("Slippage")), eq("slippage:" + TRADE_ID));
+    }
+
+    @Test
+    void execute_rejected_raisesNoEntryFilled() {
+        givenConfirmedTrade(EXPECTED_NET);
+        givenSufficientMargin();
+        givenPlacementRejectingEntry("BUY");
+
+        service.execute(buildRequest());
+
+        verify(alertService, never()).info(any(), eq("entry_filled"), anyString(), anyString());
+    }
+
+    @Test
+    void exit_success_raisesExitCompletedWithRealisedPnl() {
+        givenCurrentTradeStatus("ACTIVE");
+        givenPlacementAccepted();
+        lenient().when(jdbc.queryForObject(contains("mark_to_market_pnl"), eq(BigDecimal.class), any()))
+                .thenReturn(new BigDecimal("-4321.5"));
+
+        service.exit(buildExitRequest());
+
+        verify(alertService).info(eq(TRADE_ID), eq("exit_completed"),
+                argThat((String m) -> m.contains("₹-4321.50")), eq("exit_completed:" + TRADE_ID));
+    }
+
+    @Test
+    void hourlyKey_isEventTradeAndHour() {
+        assertThat(TradeExecutionService.hourlyKey("exit_failed", TRADE_ID))
+                .matches("exit_failed:" + TRADE_ID + ":\\d{10}");
+    }
+
     @Test
     void execute_placesProtectiveLongLegBeforeShortLeg_uniqueTags() {
         givenConfirmedTrade(EXPECTED_NET);
@@ -606,7 +669,9 @@ class TradeExecutionServiceTest {
         assertThat(response.status()).isEqualTo(TradeStatus.EXIT_FAILED);
         assertThat(response.failureReason()).isNotBlank();
         // AlertService.critical routes to both notifications and critical_alerts (verified in AlertServiceTest)
-        verify(alertService).critical(eq(TRADE_ID), anyString(), anyString());
+        verify(alertService).critical(eq(TRADE_ID), eq("exit_failed"), anyString(),
+                startsWith("exit_failed:" + TRADE_ID + ":"));   // emailed at most once per hour
+        verify(alertService, never()).info(any(), eq("exit_completed"), anyString(), anyString());
     }
 
     @Test

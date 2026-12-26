@@ -36,6 +36,18 @@ public class UserIdentityFilter extends OncePerRequestFilter {
     private static final Logger log = LoggerFactory.getLogger(UserIdentityFilter.class);
     private static final String BEARER = "Bearer ";
 
+    /**
+     * Request attribute set to {@code Boolean.TRUE} when the request carries a valid internal
+     * {@code X-API-Key} — i.e. it comes from another agent or a shell on the host (the public edge
+     * strips the header). Lets an endpoint accept trusted operator/agent calls that have no user.
+     */
+    public static final String INTERNAL_CALLER_ATTR = "zupptrade.internalCaller";
+
+    /** True when {@link #INTERNAL_CALLER_ATTR} was set for this request. */
+    public static boolean isInternalCaller(HttpServletRequest request) {
+        return Boolean.TRUE.equals(request.getAttribute(INTERNAL_CALLER_ATTR));
+    }
+
     private final JwtService jwt;
     private final UserContext userContext;
     private final String internalApiKey;
@@ -59,6 +71,9 @@ public class UserIdentityFilter extends OncePerRequestFilter {
 
     private void resolve(HttpServletRequest request) {
         try {
+            if (hasValidApiKey(request)) {
+                request.setAttribute(INTERNAL_CALLER_ATTR, Boolean.TRUE);
+            }
             String auth = request.getHeader("Authorization");
             if (auth != null && auth.startsWith(BEARER)) {
                 userContext.set(jwt.parseAccess(auth.substring(BEARER.length())));

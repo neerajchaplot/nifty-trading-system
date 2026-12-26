@@ -2,6 +2,16 @@ spring:
   application:
     name: agent3-monitor
 
+  # SMTP: STARTTLS on 587 with 10 s connect/read/write timeouts (CLAUDE.md external-call rule).
+  mail:
+    properties:
+      "[mail.smtp.auth]": true
+      "[mail.smtp.starttls.enable]": true
+      "[mail.smtp.starttls.required]": true
+      "[mail.smtp.connectiontimeout]": 10000
+      "[mail.smtp.timeout]": 10000
+      "[mail.smtp.writetimeout]": 10000
+
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/nifty_trading}
     username: ${DB_USERNAME:nifty_user}
@@ -67,15 +77,21 @@ agent3:
     enabled: true
     zone: "Asia/Kolkata"                       # FSM cutoff timezone (IST)
     scheduler-zone: "Asia/Kolkata"             # @Scheduled cron zone (IST)
-    # Entry watcher — every 5 min, 09:00–14:59 IST. The cutoff below stops NEW entries at 14:30.
+    # Entry watcher — every 5 min, 09:00–14:59 IST. The cutoff below stops NEW entries after 14:45.
     scheduler-cron: "0 */5 9-14 * * MON-FRI"
-    # No-confirm cutoff: entries allowed until here; unconfirmed plans then EXPIRE.
-    # Levels hold all day and the position is intraday (auto-squared before close), so 14:30 is safe.
-    cutoff-time: "14:30"
+    # Last entry check: a candle completing by 14:45 can still confirm (the 14:45 check may enter);
+    # unconfirmed plans then EXPIRE. The position is intraday (auto-squared before close).
+    cutoff-time: "14:45"
     # EOD settlement — 15:45 IST (after intraday square-off) books realized P&L for FILLED plans.
     eod-close-cron: "0 45 15 * * MON-FRI"
     candle-interval-minutes: 5
-    required-consecutive-closes: 2
+    # Rotation (sell the rise / buy the dip): touch the level, then N closes back inside (spec: 2).
+    rotation-required-closes: 2
+    # Breakout / breakdown: N closes beyond the buffered trigger.
+    breakout-required-closes: 1
+    # Entry zone = this fraction of the band gap (H4−H3 / L3−L4) past the planned entry. A close
+    # further out is too late: no chase, keep watching for a close back inside the zone.
+    entry-zone-gap-fraction: 0.5
 
   monitoring:
     # Timezone the cron expressions are interpreted in — MUST be IST, because the container
@@ -120,3 +136,24 @@ agent3:
 zupptrade:
   jwt:
     signing-key: ${JWT_SIGNING_KEY:}
+
+  # ── Email trade alerts (core-module notify relay; see docs/email-notifications-design.html) ──
+  # Delivery is OFF unless ZUPPTRADE_NOTIFY_ENABLED=true. SMTP host/port/user/password come ONLY from
+  # the SPRING_MAIL_HOST / SPRING_MAIL_PORT / SPRING_MAIL_USERNAME / SPRING_MAIL_PASSWORD env vars
+  # (host is deliberately not set here: an empty host would still create a broken mail sender).
+  notify:
+    enabled: ${ZUPPTRADE_NOTIFY_ENABLED:false}
+    zone: Asia/Kolkata
+    relay:
+      poll-interval: PT10S
+      batch-size: 20
+      lease: PT2M
+      max-attempts: 3
+      backoff: PT30S,PT2M,PT10M
+      max-age: PT30M
+    email:
+      from: ${ZUPPTRADE_NOTIFY_EMAIL_FROM:}
+      admin-recipients: ${ZUPPTRADE_NOTIFY_ADMIN_RECIPIENTS:}
+      cc-admin-on-critical: true
+      ui-base-url: ${ZUPPTRADE_UI_BASE_URL:}
+

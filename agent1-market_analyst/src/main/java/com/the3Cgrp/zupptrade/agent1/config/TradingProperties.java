@@ -106,6 +106,11 @@ public class TradingProperties {
         private BigDecimal rsiOverbought = new BigDecimal("60");
         private BigDecimal rsiOversold   = new BigDecimal("40");
         private BigDecimal diiSignificantCrore = new BigDecimal("500");
+        // Tier 4 blend (when user commentary is present): weighted, CONTINUOUS average of the LLM
+        // commentary vote and the raw Marketaux sentiment. Commentary is trusted most (80/20). These
+        // should sum to 1.0. When no commentary is present, Marketaux is used alone at face value.
+        private BigDecimal tier4CommentaryWeight = new BigDecimal("0.80");
+        private BigDecimal tier4NewsWeight       = new BigDecimal("0.20");
 
         public BigDecimal getTier1aWeight() { return tier1aWeight; }
         public void setTier1aWeight(BigDecimal v) { this.tier1aWeight = v; }
@@ -131,6 +136,10 @@ public class TradingProperties {
         public void setRsiOversold(BigDecimal v) { this.rsiOversold = v; }
         public BigDecimal getDiiSignificantCrore() { return diiSignificantCrore; }
         public void setDiiSignificantCrore(BigDecimal v) { this.diiSignificantCrore = v; }
+        public BigDecimal getTier4CommentaryWeight() { return tier4CommentaryWeight; }
+        public void setTier4CommentaryWeight(BigDecimal v) { this.tier4CommentaryWeight = v; }
+        public BigDecimal getTier4NewsWeight() { return tier4NewsWeight; }
+        public void setTier4NewsWeight(BigDecimal v) { this.tier4NewsWeight = v; }
     }
 
     public static class Confidence {

@@ -27,4 +27,4 @@ export type ArmCardStatus = 'RECOMMENDED' | 'ALLOWED' | 'BLOCKED';
 export type ArmReachability = 'REACHABLE' | 'MISSED';
 export type FuturePlanStatus =
   | 'PRIMED' | 'ARMED' | 'BREAK_DETECTED' | 'CONFIRMED' | 'FILLED'
-  | 'CLOSED' | 'NO_TRADE' | 'REJECTED' | 'INVALIDATED' | 'EXPIRED' | 'EXECUTION_FAILED';
+  | 'CLOSED' | 'NO_TRADE' | 'REJECTED' | 'INVALIDATED' | 'EXPIRED' | 'EXECUTION_FAILED' | 'VOIDED';

@@ -6,6 +6,7 @@ import { environment } from '../../../environments/environment';
 import { FuturesArmCard, FuturesPlanCard } from '../../core/models/futures.model';
 import { FuturePlanStatus } from '../../core/models/enums';
 import { FuturesService } from '../../core/services/futures.service';
+import { activationText as entryRuleText, waitingStatusLabel } from './futures-entry-rules';
 
 /**
  * Screen 2 — accepted futures plans. Dormant plans (ARMED / BREAK_DETECTED) render greyed
@@ -68,7 +69,7 @@ export class FuturesMonitorComponent implements OnInit, OnDestroy {
   statusLabel(plan: FuturesPlanCard): string {
     switch (plan.status) {
       case 'ARMED': return 'Waiting';
-      case 'BREAK_DETECTED': return 'Break detected';
+      case 'BREAK_DETECTED': return waitingStatusLabel(plan.status, this.chosenArm(plan)?.armType) ?? 'Waiting';
       case 'CONFIRMED': return 'Active';
       case 'FILLED': return 'Active';
       case 'EXECUTION_FAILED': return 'Failed';
@@ -78,9 +79,7 @@ export class FuturesMonitorComponent implements OnInit, OnDestroy {
 
   activationText(plan: FuturesPlanCard): string {
     const arm = this.chosenArm(plan);
-    if (!arm) return '';
-    const dir = arm.direction === 'LONG' ? 'above' : 'below';
-    return `Activates when price closes ${dir} ${this.fmt(arm.entry)} on 2 × 5-min candles.`;
+    return arm ? entryRuleText(arm.armType, this.fmt(arm.entry)) : '';
   }
 
   fmt(n: number | null | undefined): string {

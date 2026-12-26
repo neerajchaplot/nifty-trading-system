@@ -87,6 +87,53 @@ class FuturesCandleReplayTest {
         assertThat(r.closeReason()).isEqualTo("Square-off"); // pre-fill target spike ignored
     }
 
+    // ── Phantom-fill safety net (Dec 2026) ─────────────────────────────────────
+
+    /** The 24-Dec phantom: "filled" at 25,584.74 while Nifty traded ~25,425–25,466 → Not filled, ₹0. */
+    @Test
+    void fillPriceNeverTradedAroundFillTime_isNotFilled_zeroPnl() {
+        OffsetDateTime fill = OffsetDateTime.of(2026, 12, 24, 9, 35, 0, 169_000_000, ZoneOffset.ofHoursMinutes(5, 30));
+        List<IntradayCandle> dec24 = List.of(
+                dec24(30, "25438", "25466", "25436", "25455"),
+                dec24(35, "25455", "25462", "25440", "25447"),
+                dec24(40, "25447", "25451", "25425", "25433"));   // low ≤ target, but no position existed
+
+        ReplayResult r = replay.replay(dec24, new BigDecimal("25584.74"), new BigDecimal("25467.26"),
+                new BigDecimal("25643.48"), TradeDirection.SHORT, fill, 130);
+
+        assertThat(r.closeReason()).isEqualTo(FuturesCandleReplay.NOT_FILLED);
+        assertThat(r.realizedPnl()).isEqualByComparingTo("0.00");
+    }
+
+    /** Missing candle data around the fill must never void a trade — it can't be checked, so replay as usual. */
+    @Test
+    void noCandlesAroundFillTime_isNotVoided() {
+        ReplayResult r = replay.replay(List.of(
+                c(55, "24290", "24300", "24285", "24295")),       // 35 min after the fill, nothing nearer
+                ENTRY, TARGET, STOP, TradeDirection.LONG, FILL, 65);
+
+        assertThat(r.closeReason()).isEqualTo("Square-off");
+    }
+
+    /** New-style fill: at the confirming candle's close, at its END — that candle is never replayed. */
+    @Test
+    void confirmingCandleIsNotReplayed_replayStartsAtNextCandle() {
+        OffsetDateTime fillAtEndOf0920Candle =
+                OffsetDateTime.of(2026, 8, 3, 9, 25, 0, 0, ZoneOffset.ofHoursMinutes(5, 30));
+        ReplayResult r = replay.replay(List.of(
+                c(20, "24270", "24360", "24268", "24280"),        // confirming candle: spikes to target, closes at fill
+                c(25, "24280", "24300", "24275", "24290")),       // after the fill: no target/stop
+                ENTRY, TARGET, STOP, TradeDirection.LONG, fillAtEndOf0920Candle, 65);
+
+        assertThat(r.closeReason()).isEqualTo("Square-off"); // the pre-fill spike inside the confirming candle is ignored
+        assertThat(r.realizedPnl()).isEqualByComparingTo("650.00"); // (24290-24280)*65
+    }
+
+    private IntradayCandle dec24(int minute, String o, String h, String l, String close) {
+        OffsetDateTime t = OffsetDateTime.of(2026, 12, 24, 9, minute, 0, 0, ZoneOffset.ofHoursMinutes(5, 30));
+        return new IntradayCandle(t, new BigDecimal(o), new BigDecimal(h), new BigDecimal(l), new BigDecimal(close), 0L);
+    }
+
     @Test
     void shortArm_targetIsBelow_stopIsAbove() {
         // SHORT: entry 24357, target 24277 (below), stop 24397 (above).

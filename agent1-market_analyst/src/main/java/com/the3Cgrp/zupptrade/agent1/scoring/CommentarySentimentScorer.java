@@ -15,8 +15,14 @@ import java.util.Map;
 
 /**
  * Tier 4 — Commentary and News Sentiment (weight: 10%).
- * 2 signals: Marketaux ^NSEI sentiment average, LLM commentary extraction result.
- * LLM failure or missing input → score 0. Never propagates exceptions.
+ * <ul>
+ *   <li><b>No user commentary</b> → Marketaux ^NSEI sentiment alone, at its raw continuous face value.</li>
+ *   <li><b>User commentary present</b> → commentary-weighted CONTINUOUS blend of the LLM commentary
+ *       vote (±1) and the raw Marketaux sentiment (default 80/20 — commentary trusted most). Marketaux
+ *       is never bucketed here, so news leans against commentary only in proportion to its strength and
+ *       can never nullify it.</li>
+ * </ul>
+ * LLM failure or missing input → treated as 0/absent. Never propagates exceptions.
  */
 @Component
 public class CommentarySentimentScorer implements TierScorer {
@@ -60,15 +66,30 @@ public class CommentarySentimentScorer implements TierScorer {
             return new TierScore(getTierName(), getWeight(), signals, average, contribution);
         }
 
-        // Commentary provided → original two-signal ±1 average.
+        // Commentary provided → CONTINUOUS, commentary-weighted blend (default 80/20).
+        // The LLM commentary vote is ±1; Marketaux is taken at its raw continuous value (NOT bucketed),
+        // so news can only ever lean against commentary in proportion to its strength — never nullify it,
+        // and a sub-threshold reading is no longer amplified to a full ±1. Commentary is trusted most.
         int vLlm = voteCommentary(commentaryBias);
-        log.info("agent1.tier4 llm_commentary:      bias={}  → {}", commentaryBias, vLabel(vLlm));
+        BigDecimal commentaryWeight = props.getScoring().getTier4CommentaryWeight();
+        BigDecimal newsWeight       = props.getScoring().getTier4NewsWeight();
+        BigDecimal marketauxContinuous = sentiment != null ? clampToUnit(sentiment) : BigDecimal.ZERO;
 
+        BigDecimal average = BigDecimal.valueOf(vLlm).multiply(commentaryWeight)
+                .add(marketauxContinuous.multiply(newsWeight))
+                .setScale(4, RoundingMode.HALF_UP);
+        BigDecimal contribution = average.multiply(getWeight()).setScale(4, RoundingMode.HALF_UP);
+
+        log.info("agent1.tier4 blend: commentary_vote={} ({} wt) + marketaux_continuous={} ({} wt) → tier_avg={}",
+                vLlm, commentaryWeight, marketauxContinuous, newsWeight, average);
+
+        // Record the component votes for audit/display. As in the no-commentary branch, these are the
+        // informational bucket views; the tier average above is the continuous source of truth.
         Map<String, Integer> signals = new LinkedHashMap<>();
         signals.put("marketaux_sentiment", vMktx);
         signals.put("llm_commentary",      vLlm);
 
-        return buildTierScore(signals);
+        return new TierScore(getTierName(), getWeight(), signals, average, contribution);
     }
 
     /** Clamp a value into [-1, 1]; Marketaux scores are already in range but guard against bad data. */
@@ -100,11 +121,4 @@ public class CommentarySentimentScorer implements TierScorer {
         };
     }
 
-    private TierScore buildTierScore(Map<String, Integer> signals) {
-        int sum = signals.values().stream().mapToInt(Integer::intValue).sum();
-        BigDecimal average = BigDecimal.valueOf(sum)
-                .divide(BigDecimal.valueOf(signals.size()), 4, RoundingMode.HALF_UP);
-        BigDecimal contribution = average.multiply(getWeight()).setScale(4, RoundingMode.HALF_UP);
-        return new TierScore(getTierName(), getWeight(), signals, average, contribution);
-    }
 }

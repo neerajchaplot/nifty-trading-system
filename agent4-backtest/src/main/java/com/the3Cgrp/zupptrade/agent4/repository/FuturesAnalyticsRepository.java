@@ -40,11 +40,17 @@ public class FuturesAnalyticsRepository {
         this.jdbc = jdbc;
     }
 
-    /** CLOSED futures trades, newest first, optionally bounded by trade_date. */
+    /**
+     * CLOSED futures trades, newest first, optionally bounded by trade_date. Entry and stop show what
+     * the trade actually got — the fill price and the slippage-shifted stop — falling back to the
+     * planned levels for plans recorded before those were tracked. VOIDED plans are excluded.
+     */
     public List<FuturesPnlRowDto> findClosed(LocalDate from, LocalDate to) {
         StringBuilder sql = new StringBuilder("""
-                SELECT plan_code, trade_date, primary_arm, entry_price, stop_price, target_price,
-                       realized_pnl, close_reason, bias, confidence_label
+                SELECT plan_code, trade_date, primary_arm,
+                       COALESCE(fill_price, entry_price) AS entry_price,
+                       COALESCE(effective_stop_price, stop_price) AS stop_price,
+                       target_price, realized_pnl, close_reason, bias, confidence_label
                 FROM trade_future_ledger
                 WHERE status = 'CLOSED'
                 """);

@@ -25,5 +25,11 @@ public enum FuturePlanStatus {
     REJECTED,
     INVALIDATED,
     EXPIRED,
-    EXECUTION_FAILED
+    EXECUTION_FAILED,
+    /**
+     * The EOD replay found the recorded fill price was never traded around the fill time — the
+     * position could not have existed. Booked ₹0 and kept for audit, but excluded from P&L stats
+     * (Agent 4 counts CLOSED only).
+     */
+    VOIDED
 }

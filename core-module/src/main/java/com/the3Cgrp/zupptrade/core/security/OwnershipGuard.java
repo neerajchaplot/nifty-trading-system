@@ -34,6 +34,11 @@ public class OwnershipGuard {
         return userContext.current().map(AuthenticatedUser::admin).orElse(false);
     }
 
+    /** The acting user's profile id, or {@code null} when anonymous. Never throws. */
+    public UUID currentProfileIdOrNull() {
+        return userContext.current().map(AuthenticatedUser::profileId).orElse(null);
+    }
+
     /**
      * The acting user's profile id, or 401 if the request is anonymous.
      * Use when an identity is mandatory regardless of scoping (e.g. resolving "me").

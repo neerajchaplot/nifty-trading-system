@@ -15,6 +15,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
 import java.util.UUID;
 
 import static net.logstash.logback.argument.StructuredArguments.kv;
@@ -69,14 +70,27 @@ public class FuturesExecutionService {
                     "Plan " + planId + " missing sizing/levels — cannot place GTT");
         }
 
-        // SIMULATION user (account_mode) → paper fill: FILLED at entry, no margin call, no broker.
-        // The EOD close job resolves the exit by replaying the day's 5-min candles.
+        // The price/stop the trade really gets. Agent 3 records the confirming candle's close as the
+        // trigger price and shifts the stop by the same slippage (risk unchanged). Plans confirmed
+        // before that change carry neither, so fall back to the planned levels.
+        BigDecimal fillPrice = plan.triggerPrice != null ? plan.triggerPrice : plan.entry;
+        BigDecimal stop = plan.effectiveStop != null ? plan.effectiveStop : plan.stop;
+
+        // SIMULATION user (account_mode) → paper fill at the confirming candle's close (a price that
+        // really traded), at the moment that candle closed. No margin call, no broker. The EOD close
+        // job resolves the exit by replaying the day's 5-min candles from the next candle on.
         if ("SIMULATION".equalsIgnoreCase(plan.accountMode)) {
             String simId = "SIM-" + planId.toString().substring(0, 8).toUpperCase();
-            markFilled(planId, simId, plan.entry);
+            if (plan.triggerAt != null) {
+                markFilledAt(planId, simId, fillPrice, plan.triggerAt);
+            } else {
+                markFilled(planId, simId, fillPrice);
+            }
             alertService.info(planId, "futures_gtt_placed",
-                    "Simulated fill for plan " + planId + " @ " + plan.entry + " (no real order).");
-            log.info("agent5.futures.simulated_fill", kv("planId", planId), kv("simId", simId));
+                    "Simulated fill for plan " + planId + " @ " + fillPrice + ", stop " + stop + " (no real order).");
+            log.info("agent5.futures.simulated_fill", kv("planId", planId), kv("simId", simId),
+                    kv("plannedEntry", plan.entry), kv("fill", fillPrice),
+                    kv("plannedStop", plan.stop), kv("effectiveStop", stop));
             return new FuturesGttResponse(planId, simId, "FILLED", "Simulated fill");
         }
 
@@ -105,8 +119,9 @@ public class FuturesExecutionService {
         FutureArmType arm = FutureArmType.valueOf(plan.primaryArm);
         String txn = arm.isLong() ? "BUY" : "SELL";
         String tag = FuturesTag.of(planId);
+        // Stop leg = the slippage-shifted stop, so the live trade risks exactly what it was sized for.
         PlaceGttRequest req = PlaceGttRequest.oco(
-                plan.instrumentKey, txn, quantity, plan.entry, plan.target, plan.stop, tag);
+                plan.instrumentKey, txn, quantity, plan.entry, plan.target, stop, tag);
 
         PlaceGttResponse res;
         try {
@@ -120,9 +135,12 @@ public class FuturesExecutionService {
                     "GTT placement rejected for plan " + planId + " (tag " + tag + ")");
         }
 
-        markFilled(planId, res.gttOrderId(), plan.entry);
+        // The entry leg is IMMEDIATE (market at confirmation), so the confirming candle's close is the
+        // best available estimate of the fill until the broker's executed price is read back.
+        markFilled(planId, res.gttOrderId(), fillPrice);
         alertService.info(planId, "futures_gtt_placed",
-                "GTT placed for plan " + planId + " (" + txn + " " + quantity + " @ " + plan.entry + ", tag " + tag + ")");
+                "GTT placed for plan " + planId + " (" + txn + " " + quantity + " @ ~" + fillPrice
+                        + ", stop " + stop + ", tag " + tag + ")");
         log.info("agent5.futures.placed", kv("planId", planId), kv("gttOrderId", res.gttOrderId()),
                 kv("tag", tag), kv("txn", txn), kv("qty", quantity));
         return new FuturesGttResponse(planId, res.gttOrderId(), "FILLED", "GTT placed");
@@ -138,13 +156,25 @@ public class FuturesExecutionService {
         return new FuturesGttResponse(planId, null, "EXECUTION_FAILED", message);
     }
 
-    private void markFilled(UUID planId, String gttOrderId, BigDecimal entry) {
-        // activated_at = fill time; the EOD candle-replay walks from here for simulated trades.
+    private void markFilled(UUID planId, String gttOrderId, BigDecimal fillPrice) {
+        // activated_at = fill time (now).
         jdbc.update("""
                 UPDATE trade_future_ledger
                 SET status = 'FILLED', gtt_order_id = ?, fill_price = ?, activated_at = NOW(), updated_at = NOW()
                 WHERE id = ?
-                """, gttOrderId, entry, planId);
+                """, gttOrderId, fillPrice, planId);
+    }
+
+    /**
+     * Simulated fill at an explicit moment — the end of the confirming candle. The EOD candle-replay
+     * walks from activated_at, so it starts with the NEXT candle (the confirming one is already spent).
+     */
+    private void markFilledAt(UUID planId, String gttOrderId, BigDecimal fillPrice, OffsetDateTime fillTime) {
+        jdbc.update("""
+                UPDATE trade_future_ledger
+                SET status = 'FILLED', gtt_order_id = ?, fill_price = ?, activated_at = ?, updated_at = NOW()
+                WHERE id = ?
+                """, gttOrderId, fillPrice, fillTime, planId);
     }
 
     private int fetchLotSize() {
@@ -161,7 +191,7 @@ public class FuturesExecutionService {
             return jdbc.queryForObject("""
                     SELECT t.status, t.primary_arm, t.entry_price, t.stop_price, t.target_price,
                            t.instrument_key, t.gtt_order_id, (t.sizing->>'lots')::int AS lots,
-                           up.account_mode
+                           up.account_mode, t.trigger_price, t.trigger_at, t.effective_stop_price
                     FROM trade_future_ledger t JOIN user_profiles up ON up.id = t.user_profile_id
                     WHERE t.id = ?
                     """, (rs, n) -> new PlanRow(
@@ -173,15 +203,24 @@ public class FuturesExecutionService {
                         rs.getString("instrument_key"),
                         rs.getString("gtt_order_id"),
                         rs.getObject("lots") != null ? rs.getInt("lots") : 0,
-                        rs.getString("account_mode")),
+                        rs.getString("account_mode"),
+                        rs.getBigDecimal("trigger_price"),
+                        rs.getObject("trigger_at", OffsetDateTime.class),
+                        rs.getBigDecimal("effective_stop_price")),
                     planId);
         } catch (EmptyResultDataAccessException e) {
             return null;
         }
     }
 
+    /**
+     * @param triggerPrice  close of the candle that confirmed the entry (null on pre-V129 plans)
+     * @param triggerAt     end of that candle (null on pre-V129 plans)
+     * @param effectiveStop planned stop shifted by the entry slippage (null on pre-V129 plans)
+     */
     record PlanRow(
             FuturePlanStatus status, String primaryArm,
             BigDecimal entry, BigDecimal stop, BigDecimal target,
-            String instrumentKey, String gttOrderId, int lots, String accountMode) {}
+            String instrumentKey, String gttOrderId, int lots, String accountMode,
+            BigDecimal triggerPrice, OffsetDateTime triggerAt, BigDecimal effectiveStop) {}
 }

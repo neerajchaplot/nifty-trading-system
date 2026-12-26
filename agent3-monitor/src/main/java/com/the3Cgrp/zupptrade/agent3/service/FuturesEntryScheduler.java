@@ -4,6 +4,7 @@ import com.the3Cgrp.zupptrade.agent3.client.Agent5FuturesClient;
 import com.the3Cgrp.zupptrade.agent3.config.FuturesEntryProperties;
 import com.the3Cgrp.zupptrade.agent3.engine.EntryDecision;
 import com.the3Cgrp.zupptrade.agent3.engine.FuturesEntryStateMachine;
+import com.the3Cgrp.zupptrade.agent3.engine.FuturesEntryStateMachine.EntryRule;
 import com.the3Cgrp.zupptrade.agent3.service.FuturesPlanReader.FuturesPlanRow;
 import com.the3Cgrp.zupptrade.core.alert.AlertService;
 import com.the3Cgrp.zupptrade.core.upstox.client.UpstoxIntradayCandleClient;
@@ -17,6 +18,8 @@ import org.springframework.core.env.Profiles;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
@@ -90,22 +93,29 @@ public class FuturesEntryScheduler {
         }
 
         boolean pastCutoff = pastCutoff();
+        OffsetDateTime cutoffAt = cutoffAt();
         log.info("agent3.futures.cycle_start watchable={} candles={} pastCutoff={}",
                 rows.size(), candles.size(), pastCutoff);
 
         for (FuturesPlanRow row : rows) {
             try {
-                evaluatePlan(row, candles, pastCutoff);
+                evaluatePlan(row, candles, pastCutoff, cutoffAt);
             } catch (Exception e) {
                 log.error("agent3.futures.eval_error planCode={} error={}", row.planCode(), e.getMessage(), e);
             }
         }
     }
 
-    private void evaluatePlan(FuturesPlanRow row, List<IntradayCandle> candles, boolean pastCutoff) {
+    private void evaluatePlan(FuturesPlanRow row, List<IntradayCandle> candles,
+                              boolean pastCutoff, OffsetDateTime cutoffAt) {
         FutureArmType arm = FutureArmType.valueOf(row.primaryArm());
-        EntryDecision d = fsm.evaluate(candles, row.entryPrice(), arm.direction(),
-                props.getRequiredConsecutiveCloses(), pastCutoff);
+        EntryRule rule = new EntryRule(
+                arm, row.entryPrice(), row.stopPrice(), bandGap(arm, row),
+                arm.isRotation() ? props.getRotationRequiredCloses() : props.getBreakoutRequiredCloses(),
+                props.getEntryZoneGapFraction(),
+                row.approvedAt(),            // arm time: only candles closing after it can decide
+                cutoffAt, props.getCandleIntervalMinutes(), pastCutoff);
+        EntryDecision d = fsm.evaluate(candles, rule);
 
         if (d.state() == row.status()) {
             return; // no change (still ARMED, or still BREAK_DETECTED)
@@ -115,13 +125,22 @@ public class FuturesEntryScheduler {
             case CONFIRMED -> {
                 // Persist ARMED/BREAK_DETECTED → CONFIRMED BEFORE the handoff: Agent 5's GTT placement
                 // hard-requires the plan to already be CONFIRMED. Without this the handoff is rejected
-                // and the plan dies EXECUTION_FAILED. (schema V116: activated_at = submitted to Agent 5)
-                reader.markConfirmed(row.id());
+                // and the plan dies EXECUTION_FAILED. The confirming candle's close becomes the fill
+                // price, and the stop shifts by the same slippage so the risk stays as planned.
+                BigDecimal effectiveStop = effectiveStop(row, d.triggerPrice());
+                reader.markConfirmed(row.id(), d.triggerPrice(), d.triggerAt(), effectiveStop);
+                alertService.info(row.id(), "futures_entry_confirmed",
+                        "Futures entry confirmed for " + row.planCode() + " (" + arm + "): fill " + d.triggerPrice()
+                                + " vs planned entry " + row.entryPrice() + ", stop " + effectiveStop
+                                + " (planned " + row.stopPrice() + "). " + d.reason(),
+                        "fut_confirmed:" + row.id());
                 Agent5FuturesClient.HandoffResult handoff = agent5Client.placeGtt(row.id());
                 if (handoff.reached()) {
                     // Agent 5 owns the outcome (FILLED, or its own EXECUTION_FAILED + alert).
-                    log.info("agent3.futures.handed_off planCode={} arm={} entry={} reason={}",
-                            row.planCode(), arm, row.entryPrice(), d.reason());
+                    log.info("agent3.futures.handed_off planCode={} arm={} plannedEntry={} fill={} "
+                                    + "plannedStop={} effectiveStop={} reason={}",
+                            row.planCode(), arm, row.entryPrice(), d.triggerPrice(),
+                            row.stopPrice(), effectiveStop, d.reason());
                 } else {
                     // Reached-but-rejected OR unreachable → fail fast, no retry; user acts on the alert.
                     reader.markExecutionFailed(row.id());
@@ -136,6 +155,12 @@ public class FuturesEntryScheduler {
                 reader.updateStatus(row.id(), d.state());
                 log.info("agent3.futures.transition planCode={} {} -> {} reason={}",
                         row.planCode(), row.status(), d.state(), d.reason());
+                if (d.state() == com.the3Cgrp.zupptrade.shared.enums.FuturePlanStatus.INVALIDATED) {
+                    alertService.info(row.id(), "futures_invalidated",
+                            "Futures plan " + row.planCode() + " (" + arm + ") invalidated — " + d.reason()
+                                    + ". No order will be placed for it today.",
+                            "fut_invalidated:" + row.id());
+                }
             }
             default -> { /* ARMED — nothing to do */ }
         }
@@ -156,5 +181,41 @@ public class FuturesEntryScheduler {
                 .atZoneSameInstant(ZoneId.of(props.getZone()))
                 .toLocalTime();
         return !nowLocal.isBefore(props.getCutoffTime());
+    }
+
+    /** Today's cutoff as an instant — a candle completing after it may not confirm an entry. */
+    private OffsetDateTime cutoffAt() {
+        ZoneId zone = ZoneId.of(props.getZone());
+        return OffsetDateTime.now(clock).atZoneSameInstant(zone).toLocalDate()
+                .atTime(props.getCutoffTime()).atZone(zone).toOffsetDateTime();
+    }
+
+    /**
+     * Width of the Camarilla band the arm trades in: H4−H3 for the upper band (breakout long,
+     * sell the rise), L3−L4 for the lower band (breakdown short, buy the dip). Null if unknown,
+     * which disables the entry-zone limit rather than blocking the trade.
+     */
+    static BigDecimal bandGap(FutureArmType arm, FuturesPlanRow row) {
+        boolean upperBand = switch (arm) {
+            case LONG_BREAKOUT, SHORT_ROTATION -> true;
+            case SHORT_BREAKDOWN, LONG_ROTATION -> false;
+        };
+        BigDecimal a = upperBand ? row.h4() : row.l3();
+        BigDecimal b = upperBand ? row.h3() : row.l4();
+        if (a == null || b == null) {
+            log.warn("agent3.futures.band_gap_unknown planCode={} arm={} — entry zone limit disabled",
+                    row.planCode(), arm);
+            return null;
+        }
+        return a.subtract(b).abs();
+    }
+
+    /**
+     * Slippage-shifted stop: planned stop + (actual fill − planned entry). Works for longs and shorts
+     * alike and keeps the trade's risk exactly as planned and sized. Null when no stop is planned.
+     */
+    static BigDecimal effectiveStop(FuturesPlanRow row, BigDecimal fill) {
+        if (row.stopPrice() == null || fill == null) return row.stopPrice();
+        return row.stopPrice().add(fill.subtract(row.entryPrice())).setScale(2, RoundingMode.HALF_UP);
     }
 }

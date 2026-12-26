@@ -57,6 +57,9 @@ import static net.logstash.logback.argument.StructuredArguments.kv;
 @Service
 public class TradeExecutionService {
 
+    private static final java.time.format.DateTimeFormatter HOUR_KEY =
+            java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHH");
+
     private static final Logger log = LoggerFactory.getLogger(TradeExecutionService.class);
 
     // Grace for a just-placed order that 404s on the status poll because Upstox hasn't propagated it
@@ -412,6 +415,7 @@ public class TradeExecutionService {
         recordSilently(tradeId, LedgerEventType.TRADE_EXECUTED,
                 buildTradeExecutedPayload(fills, actualNet, slippage, slippageMsg),
                 "AGENT5:SYSTEM");
+        notifyEntryFilled(tradeId, actualNet, expectedNet, slippage, slippageMsg);
 
         log.info("execution.complete", kv("tradeId", tradeId),
                 kv("actualNet", actualNet), kv("slippageAlert", slippage));
@@ -455,7 +459,8 @@ public class TradeExecutionService {
                 log.warn("exit.simulated.fault tradeId={} mode={}", tradeId, simMode);
                 setTradeStatus(tradeId, TradeStatus.EXIT_FAILED, failReason);
                 alertService.critical(tradeId, "exit_failed",
-                        "Trade " + tradeId + " simulated exit FAILED (" + simMode + "). Agent 3 will retry.");
+                        "Trade " + tradeId + " simulated exit FAILED (" + simMode + "). Agent 3 will retry.",
+                        hourlyKey("exit_failed", tradeId));
                 recordSilently(tradeId, LedgerEventType.EXIT_FAILED,
                         new ExitFailedPayload("SIMULATED", failReason, 0), "AGENT5:SIMULATE");
                 return new ExitTradeResponse(tradeId, TradeStatus.EXIT_FAILED, failReason, null);
@@ -466,7 +471,8 @@ public class TradeExecutionService {
             recordSilently(tradeId, LedgerEventType.TRADE_CLOSED,
                     new TradeClosedPayload(request.reason(), List.of(), null, null),
                     "AGENT5:SIMULATE");
-            writeTradePnlOnClose(tradeId, closedAt.toLocalDate());
+            BigDecimal realised = writeTradePnlOnClose(tradeId, closedAt.toLocalDate());
+            notifyExitCompleted(tradeId, request.reason(), realised);
             log.info("exit.simulated.complete", kv("tradeId", tradeId), kv("reason", request.reason()));
             return new ExitTradeResponse(tradeId, TradeStatus.CLOSED, null, closedAt);
         }
@@ -501,7 +507,8 @@ public class TradeExecutionService {
             log.error("exit.failed — MANUAL INTERVENTION REQUIRED", kv("tradeId", tradeId), kv("failures", reason));
             alertService.critical(tradeId, "exit_failed",
                     "Trade " + tradeId + " exit FAILED — position may still be open. " +
-                    "MANUAL INTERVENTION REQUIRED. " + reason);
+                    "MANUAL INTERVENTION REQUIRED. " + reason,
+                    hourlyKey("exit_failed", tradeId));
             setTradeStatus(tradeId, TradeStatus.EXIT_FAILED, reason);
             recordSilently(tradeId, LedgerEventType.EXIT_FAILED,
                     new ExitFailedPayload("ORDER_PLACEMENT", reason, failures.size()), "AGENT5:SYSTEM");
@@ -514,7 +521,8 @@ public class TradeExecutionService {
         recordSilently(tradeId, LedgerEventType.TRADE_CLOSED,
                 new TradeClosedPayload(request.reason(), List.of(), null, null),
                 "AGENT5:SYSTEM");
-        writeTradePnlOnClose(tradeId, closedAt.toLocalDate());
+        BigDecimal realised = writeTradePnlOnClose(tradeId, closedAt.toLocalDate());
+        notifyExitCompleted(tradeId, request.reason(), realised);
 
         log.info("exit.complete", kv("tradeId", tradeId), kv("reason", request.reason()),
                 kv("legs", request.exitLegs().size()));
@@ -894,8 +902,10 @@ public class TradeExecutionService {
      * the mark-to-market P&L from the latest monitoring_evaluations row for the trade — i.e. the
      * MTM at the moment Agent 3 triggered the exit. Idempotent per (trade_id, snapshot_date).
      * Best-effort: a failure here never fails the exit — the position is already flat.
+     *
+     * @return the realised P&L used (null when unknown) — reported in the exit_completed alert
      */
-    private void writeTradePnlOnClose(UUID tradeId, LocalDate snapshotDate) {
+    private BigDecimal writeTradePnlOnClose(UUID tradeId, LocalDate snapshotDate) {
         BigDecimal realised = readLatestMtmPnl(tradeId);   // null if no evaluation was recorded
         try {
             jdbc.update(
@@ -910,6 +920,7 @@ public class TradeExecutionService {
         } catch (Exception e) {
             log.error("trade_pnl.write.failed", kv("tradeId", tradeId), kv("error", e.getMessage()));
         }
+        return realised;
     }
 
     /** Latest mark-to-market P&L recorded for a trade, or null if none exists. */
@@ -989,6 +1000,7 @@ public class TradeExecutionService {
         recordSilently(tradeId, LedgerEventType.TRADE_EXECUTED,
                 buildTradeExecutedPayload(fills, actualNet, slippage, slippageMsg),
                 "AGENT5:SIMULATE");
+        notifyEntryFilled(tradeId, actualNet, expectedNet, slippage, slippageMsg);
 
         log.info("execution.simulated.complete", kv("tradeId", tradeId),
                 kv("actualNet", actualNet), kv("slippageAlert", slippage));
@@ -1027,6 +1039,40 @@ public class TradeExecutionService {
                     slippagePerUnit));
         }
         return fills;
+    }
+
+    // ── Trade-event alerts (emailed via the core outbox) ─────────────────────
+
+    /** entry_filled (once per trade) + slippage_alert when the net premium came in below threshold. */
+    private void notifyEntryFilled(UUID tradeId, BigDecimal actualNet, BigDecimal expectedNet,
+                                   boolean slippage, String slippageMsg) {
+        alertService.info(tradeId, "entry_filled",
+                "Entry filled — all legs executed. Net premium ₹" + money(actualNet) + "/unit (expected ₹"
+                        + money(expectedNet) + "/unit). The trade is ACTIVE and being monitored.",
+                "entry_filled:" + tradeId);
+        if (slippage) {
+            alertService.warning(tradeId, "slippage_alert", slippageMsg, "slippage:" + tradeId);
+        }
+    }
+
+    /** exit_completed (once per trade): why it closed and the realised P&L when known. */
+    private void notifyExitCompleted(UUID tradeId, String reason, BigDecimal realised) {
+        alertService.info(tradeId, "exit_completed",
+                "Trade closed — " + (reason != null ? reason : "exit") + ". Realised P&L: "
+                        + (realised != null ? "₹" + money(realised) : "not available (no evaluation recorded)") + ".",
+                "exit_completed:" + tradeId);
+    }
+
+    /**
+     * Dedupe key that lets an alert through at most once per trade per clock hour — Agent 3 retries a
+     * failed exit every 5 minutes, which would otherwise email on every attempt.
+     */
+    static String hourlyKey(String event, UUID tradeId) {
+        return event + ":" + tradeId + ":" + LocalDateTime.now().format(HOUR_KEY);
+    }
+
+    private static String money(BigDecimal v) {
+        return v == null ? "—" : v.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString();
     }
 
     private void persistFills(UUID tradeId, List<LegFillDto> fills) {

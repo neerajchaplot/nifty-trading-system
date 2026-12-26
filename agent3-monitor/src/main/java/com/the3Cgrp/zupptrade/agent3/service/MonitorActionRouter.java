@@ -37,6 +37,9 @@ import java.util.UUID;
 public class MonitorActionRouter {
 
     private static final Logger log = LoggerFactory.getLogger(MonitorActionRouter.class);
+    private static final java.time.ZoneId IST = java.time.ZoneId.of("Asia/Kolkata");
+    private static final java.time.format.DateTimeFormatter HOUR_KEY =
+            java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHH");
 
     private final ReadjustmentService readjustmentService;
     private final Agent5ExitClient    agent5ExitClient;
@@ -104,21 +107,42 @@ public class MonitorActionRouter {
                         trade.tradeId(), trade.tradeCode());
                 alertService.warning(trade.tradeId(), "regime_deviation",
                         "Trade " + trade.tradeCode() + " — the Agent 1 market signal has moved materially " +
-                        "since entry. Review whether the position still fits the current regime.");
+                        "since entry. Review whether the position still fits the current regime.",
+                        dailyKey("regime_deviation", trade.tradeId()));
             }
             switch (response.action()) {
-                case HOLD, WATCH -> { /* normal — already logged by evaluation service */ }
+                case HOLD -> { /* normal — already logged by evaluation service */ }
 
-                case READJUST -> readjustmentService.handle(trade, config, response);
+                // First WATCH only: the 5-min loop re-evaluates WATCH every cycle, one email is enough.
+                case WATCH -> alertService.warning(trade.tradeId(), "t1_watch",
+                        "Trade " + trade.tradeCode() + " entered T1 WATCH — " + response.reason()
+                                + pnlSuffix(response) + ". Holding; the position is being watched closely.",
+                        "t1_watch:" + trade.tradeId());
 
-                case EXIT -> triggerExit(trade, config, response);
+                case READJUST -> {
+                    alertService.warning(trade.tradeId(), "readjust_triggered",
+                            "Trade " + trade.tradeCode() + " hit T2 READJUST — " + response.reason()
+                                    + pnlSuffix(response) + ". Exiting and looking for a re-entry; "
+                                    + "the outcome follows in a separate alert.",
+                            dailyKey("readjust_triggered", trade.tradeId()));
+                    readjustmentService.handle(trade, config, response);
+                }
+
+                case EXIT -> {
+                    alertService.warning(trade.tradeId(), "exit_triggered",
+                            "Trade " + trade.tradeCode() + " EXIT triggered — " + response.reason()
+                                    + pnlSuffix(response) + ". Closing all legs at market.",
+                            "exit_triggered:" + trade.tradeId());
+                    triggerExit(trade, config, response);
+                }
 
                 case PAUSE -> {
                     log.warn("agent3.scheduler.vix_extreme_pause tradeId={} tradeCode={}",
                             trade.tradeId(), trade.tradeCode());
                     alertService.warning(trade.tradeId(), "vix_extreme_pause",
                             "Trade " + trade.tradeCode() + " monitoring PAUSED — VIX is in Extreme territory (>24). " +
-                            "Auto-exit suppressed. Monitor manually. Trade remains ACTIVE.");
+                            "Auto-exit suppressed. Monitor manually. Trade remains ACTIVE.",
+                            dailyKey("vix_extreme_pause", trade.tradeId()));
                 }
             }
         } finally {
@@ -204,7 +228,8 @@ public class MonitorActionRouter {
                          "Position may still be open on Upstox. MANUAL INTERVENTION REQUIRED. " +
                          "Agent 3 will retry on the next 5-minute cycle.";
             log.error("agent3.exit.agent5_failed tradeId={} tradeCode={}", tradeId, trade.tradeCode());
-            alertService.critical(tradeId, "exit_failed", msg);
+            // Retried every 5 min — email at most once an hour (the critical card is still recorded each time).
+            alertService.critical(tradeId, "exit_failed", msg, hourlyKey("exit_failed", tradeId));
             setExitFailed(tradeId, "Agent 5 exit call failed");
         } else {
             // Agent 5 set the trade to CLOSED — log confirmation
@@ -218,6 +243,22 @@ public class MonitorActionRouter {
                         "against the held wing before the overnight carry. Review a fresh trade.");
             }
         }
+    }
+
+    /** " (MTM P&L ₹-1234.50)" when the evaluation carried a P&L, else empty. */
+    private static String pnlSuffix(EvaluationResponse response) {
+        return response.markToMarketPnl() == null ? ""
+                : " (MTM P&L ₹" + response.markToMarketPnl().setScale(2, java.math.RoundingMode.HALF_UP).toPlainString() + ")";
+    }
+
+    /** Dedupe key: at most one alert per trade per IST day. */
+    static String dailyKey(String event, UUID tradeId) {
+        return event + ":" + tradeId + ":" + java.time.LocalDate.now(IST);
+    }
+
+    /** Dedupe key: at most one alert per trade per IST clock hour. */
+    static String hourlyKey(String event, UUID tradeId) {
+        return event + ":" + tradeId + ":" + java.time.LocalDateTime.now(IST).format(HOUR_KEY);
     }
 
     private void setExitFailed(UUID tradeId, String reason) {

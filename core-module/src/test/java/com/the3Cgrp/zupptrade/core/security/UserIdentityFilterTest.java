@@ -98,4 +98,25 @@ class UserIdentityFilterTest {
     void noHeaders_isAnonymous() throws Exception {
         assertThat(run(mock(HttpServletRequest.class))).isNull();
     }
+
+    @Test
+    void validApiKey_marksRequestInternal_evenWithoutUser() throws Exception {
+        HttpServletRequest req = mock(HttpServletRequest.class);
+        when(req.getHeader(TradingConstants.API_KEY_HEADER)).thenReturn(KEY);
+
+        assertThat(run(req)).isNull();                       // no user identity
+        org.mockito.Mockito.verify(req).setAttribute(UserIdentityFilter.INTERNAL_CALLER_ATTR, Boolean.TRUE);
+    }
+
+    @Test
+    void wrongApiKey_notInternal() throws Exception {
+        HttpServletRequest req = mock(HttpServletRequest.class);
+        when(req.getHeader(TradingConstants.API_KEY_HEADER)).thenReturn("wrong");
+
+        run(req);
+
+        org.mockito.Mockito.verify(req, org.mockito.Mockito.never())
+                .setAttribute(org.mockito.ArgumentMatchers.eq(UserIdentityFilter.INTERNAL_CALLER_ATTR),
+                        org.mockito.ArgumentMatchers.any());
+    }
 }

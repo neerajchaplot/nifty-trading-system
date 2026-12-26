@@ -6,6 +6,7 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -19,13 +20,23 @@ import java.util.UUID;
 @Service
 public class FuturesPlanReader {
 
-    private static final String SELECT_WATCHABLE = """
-            SELECT id, plan_code, primary_arm, entry_price, status
+    /** Columns the entry FSM needs: planned levels, arm time (approved_at) and the Camarilla band. */
+    private static final String COLUMNS = """
+            SELECT id, plan_code, primary_arm, entry_price, stop_price, status, approved_at,
+                   (camarilla->>'h3')::numeric AS h3, (camarilla->>'h4')::numeric AS h4,
+                   (camarilla->>'l3')::numeric AS l3, (camarilla->>'l4')::numeric AS l4
             FROM trade_future_ledger
+            """;
+
+    private static final String SELECT_WATCHABLE = COLUMNS + """
             WHERE trade_date = CURRENT_DATE
               AND status IN ('ARMED', 'BREAK_DETECTED')
               AND primary_arm IS NOT NULL
               AND entry_price IS NOT NULL
+            """;
+
+    private static final String SELECT_FILLED_TODAY = COLUMNS + """
+            WHERE trade_date = CURRENT_DATE AND status = 'FILLED'
             """;
 
     private static final RowMapper<FuturesPlanRow> ROW_MAPPER = (rs, n) -> new FuturesPlanRow(
@@ -33,19 +44,19 @@ public class FuturesPlanReader {
             rs.getString("plan_code"),
             rs.getString("primary_arm"),
             rs.getBigDecimal("entry_price"),
-            FuturePlanStatus.valueOf(rs.getString("status")));
+            rs.getBigDecimal("stop_price"),
+            FuturePlanStatus.valueOf(rs.getString("status")),
+            rs.getObject("approved_at", OffsetDateTime.class),
+            rs.getBigDecimal("h3"),
+            rs.getBigDecimal("h4"),
+            rs.getBigDecimal("l3"),
+            rs.getBigDecimal("l4"));
 
     private final JdbcTemplate jdbc;
 
     public FuturesPlanReader(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }
-
-    private static final String SELECT_FILLED_TODAY = """
-            SELECT id, plan_code, primary_arm, entry_price, status
-            FROM trade_future_ledger
-            WHERE trade_date = CURRENT_DATE AND status = 'FILLED'
-            """;
 
     public List<FuturesPlanRow> findWatchable() {
         return jdbc.query(SELECT_WATCHABLE, ROW_MAPPER);
@@ -63,19 +74,25 @@ public class FuturesPlanReader {
     }
 
     /**
-     * Entry trigger fired — advance ARMED/BREAK_DETECTED → CONFIRMED and stamp {@code activated_at}
-     * BEFORE the Agent 5 handoff. Agent 5's GTT placement requires the plan to already be CONFIRMED
-     * (its hard precondition), so this transition MUST be persisted first — otherwise the handoff is
-     * rejected and the plan dies EXECUTION_FAILED. Agent 5 then advances CONFIRMED → FILLED (or its
-     * own EXECUTION_FAILED). The WHERE guard scopes to the pre-handoff states so a concurrent re-run
-     * can never overwrite a FILLED / failed plan. (schema V116: activated_at = "submitted to Agent 5")
+     * Entry trigger fired — advance ARMED/BREAK_DETECTED → CONFIRMED BEFORE the Agent 5 handoff, and
+     * record what actually confirmed it:
+     * <ul>
+     *   <li>{@code trigger_price} — close of the confirming candle (the realistic fill price)</li>
+     *   <li>{@code trigger_at} — end of that candle (the moment of the fill)</li>
+     *   <li>{@code effective_stop_price} — planned stop shifted by the entry slippage (same risk)</li>
+     * </ul>
+     * Agent 5's GTT placement requires the plan to already be CONFIRMED (its hard precondition), so
+     * this MUST be persisted first. The WHERE guard scopes to the pre-handoff states so a concurrent
+     * re-run can never overwrite a FILLED / failed plan. (activated_at = "submitted to Agent 5")
      */
-    public void markConfirmed(UUID id) {
+    public void markConfirmed(UUID id, BigDecimal triggerPrice, OffsetDateTime triggerAt,
+                              BigDecimal effectiveStop) {
         jdbc.update("""
                 UPDATE trade_future_ledger
-                SET status = 'CONFIRMED', activated_at = NOW(), updated_at = NOW()
+                SET status = 'CONFIRMED', activated_at = NOW(),
+                    trigger_price = ?, trigger_at = ?, effective_stop_price = ?, updated_at = NOW()
                 WHERE id = ? AND status IN ('ARMED', 'BREAK_DETECTED')
-                """, id);
+                """, triggerPrice, triggerAt, effectiveStop, id);
     }
 
     /**
@@ -91,12 +108,18 @@ public class FuturesPlanReader {
                 """, id);
     }
 
-    /** Minimal projection needed to run the entry FSM for one plan. */
+    /** Projection needed to run the entry FSM for one plan. */
     public record FuturesPlanRow(
             UUID id,
             String planCode,
             String primaryArm,
             BigDecimal entryPrice,
-            FuturePlanStatus status
+            BigDecimal stopPrice,
+            FuturePlanStatus status,
+            OffsetDateTime approvedAt,
+            BigDecimal h3,
+            BigDecimal h4,
+            BigDecimal l3,
+            BigDecimal l4
     ) {}
 }

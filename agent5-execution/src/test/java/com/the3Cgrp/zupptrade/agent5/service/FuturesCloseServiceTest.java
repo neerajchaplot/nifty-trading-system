@@ -122,6 +122,28 @@ class FuturesCloseServiceTest {
         verify(jdbc).update(contains("status = 'CLOSED'"), eq(new BigDecimal("5005.00")), eq("Target hit"), eq(planId));
     }
 
+    /** Phantom fill (24-Dec shape): recorded fill price never traded → VOIDED, ₹0, critical alert, not CLOSED. */
+    @Test
+    void simulation_fillPriceNeverTraded_voidsPlan_withCriticalAlert() {
+        OffsetDateTime fill = OffsetDateTime.of(2026, 8, 3, 9, 25, 0, 0, ZoneOffset.ofHoursMinutes(5, 30));
+        PlanRow sim = new PlanRow(FuturePlanStatus.FILLED, "SHORT_ROTATION",
+                new BigDecimal("24170"), new BigDecimal("24340"),   // target, stop
+                new BigDecimal("24290"), fill, 2,                    // "filled" at 24,290 …
+                null, null, "SIMULATION");
+        stubPlan(sim);
+        when(dayCandleProvider.todayNifty5m()).thenReturn(List.of(
+                candle(25, "24200", "24215", "24180", "24190"),     // … while Nifty traded 24,160–24,215
+                candle(30, "24190", "24195", "24160", "24165")));
+
+        FuturesCloseResponse res = service.closePlan(planId);
+
+        assertThat(res.status()).isEqualTo("VOIDED");
+        assertThat(res.realizedPnl()).isEqualByComparingTo("0");
+        verify(jdbc).update(contains("status = 'VOIDED'"), contains("Not filled"), eq(planId));
+        verify(jdbc, never()).update(contains("status = 'CLOSED'"), any(), any(), any());
+        verify(alertService).critical(eq(planId), eq("futures_not_filled"), anyString());
+    }
+
     private IntradayCandle candle(int minute, String o, String h, String l, String c) {
         OffsetDateTime t = OffsetDateTime.of(2026, 8, 3, 9, minute, 0, 0, ZoneOffset.ofHoursMinutes(5, 30));
         return new IntradayCandle(t, new BigDecimal(o), new BigDecimal(h), new BigDecimal(l), new BigDecimal(c), 0L);

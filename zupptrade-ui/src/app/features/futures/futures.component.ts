@@ -7,6 +7,7 @@ import { FuturesArmCard, FuturesPlanCard } from '../../core/models/futures.model
 import { FutureArmType, OpenZone } from '../../core/models/enums';
 import { FuturesService } from '../../core/services/futures.service';
 import { UserStateService } from '../../core/services/user-state.service';
+import { activationText as entryRuleText } from './futures-entry-rules';
 import { BiasPillComponent } from '../../shared/components/bias-pill/bias-pill.component';
 import { ConfidencePillComponent } from '../../shared/components/confidence-pill/confidence-pill.component';
 import { MetricBoxComponent } from '../../shared/components/metric-box/metric-box.component';
@@ -114,9 +115,7 @@ export class FuturesComponent {
 
   /** Plain-English activation condition shown on a chosen trade. */
   activationText(arm: FuturesArmCard | null): string {
-    if (!arm) return '';
-    const dir = arm.direction === 'LONG' ? 'above' : 'below';
-    return `Activates when price closes ${dir} ${this.fmt(arm.entry)} (2 × 5-min candles).`;
+    return arm ? entryRuleText(arm.armType, this.fmt(arm.entry)) : '';
   }
 
   openZoneLabel(zone: OpenZone): string {

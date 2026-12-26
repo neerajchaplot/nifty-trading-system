@@ -110,6 +110,17 @@
             <optional>true</optional>
         </dependency>
 
+        <!--
+            Email alerts (core.notify): JavaMailSender + Jakarta Mail. Optional — only agents that send
+            email (agent3, agent5) declare spring-boot-starter-mail themselves; EmailChannel is created
+            only when the class and a JavaMailSender bean are present.
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-mail</artifactId>
+            <optional>true</optional>
+        </dependency>
+
         <!-- Logging (SLF4J API + Logback) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

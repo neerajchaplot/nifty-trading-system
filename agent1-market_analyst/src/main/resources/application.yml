@@ -55,6 +55,9 @@ nifty:
       tier2-weight: 0.30
       tier3-weight: 0.10
       tier4-weight: 0.10
+      # Tier 4 blend when commentary is present: continuous, commentary-weighted (must sum to 1.0).
+      tier4-commentary-weight: 0.80
+      tier4-news-weight: 0.20
       futures-premium-threshold: 20
       max-pain-band: 100
       marketaux-bullish: 0.30
@@ -94,7 +97,7 @@ groq:
   api:
     base-url: https://api.groq.com
     key: ${GROQ_API_KEY}
-    model: llama-3.3-70b-versatile
+    model: ${GROQ_API_MODEL:openai/gpt-oss-20b}   # llama-3.3-70b-versatile retired from this key's tier (404 model_not_found); overridable via GROQ_API_MODEL
     max-tokens: 1000
 
 logging:

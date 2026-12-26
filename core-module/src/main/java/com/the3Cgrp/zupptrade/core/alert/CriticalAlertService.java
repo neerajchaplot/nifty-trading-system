@@ -25,6 +25,16 @@ public class CriticalAlertService {
 
     private static final Logger log = LoggerFactory.getLogger(CriticalAlertService.class);
 
+    /**
+     * Owner resolved from the trade the alert concerns — an options trade or a futures plan — so the
+     * card is scoped to the right user even when its trade_id is a {@code trade_future_ledger} id.
+     */
+    static final String INSERT_SQL =
+            "INSERT INTO critical_alerts (alert_id, trade_id, user_profile_id, alert_reason, trade_details, status) " +
+            "VALUES (?, ?, COALESCE((SELECT user_profile_id FROM trades WHERE id = CAST(? AS UUID)), " +
+            "                       (SELECT user_profile_id FROM trade_future_ledger WHERE id = CAST(? AS UUID))), " +
+            "        ?, ?::jsonb, 'LIVE')";
+
     private final JdbcTemplate jdbc;
     private final JsonMapper   json;
 
@@ -53,10 +63,7 @@ public class CriticalAlertService {
         }
         try {
             UUID alertId = UUID.randomUUID();
-            jdbc.update(
-                    "INSERT INTO critical_alerts (alert_id, trade_id, alert_reason, trade_details, status) " +
-                    "VALUES (?, ?, ?, ?::jsonb, 'LIVE')",
-                    alertId, tradeId, reason, detailsJson);
+            jdbc.update(INSERT_SQL, alertId, tradeId, tradeId, tradeId, reason, detailsJson);
             log.error("critical_alert.recorded alertId={} tradeId={} reason={}", alertId, tradeId, reason);
             return alertId;
         } catch (Exception e) {

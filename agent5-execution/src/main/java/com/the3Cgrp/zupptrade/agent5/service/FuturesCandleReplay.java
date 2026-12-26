@@ -10,7 +10,8 @@ import java.time.OffsetDateTime;
 import java.util.List;
 
 /**
- * Simulated exit resolution for a futures position (paper trade). Walks the day's 5-min candles
+ * Simulated exit resolution for a futures position (paper trade). First checks the fill price
+ * actually traded around the fill time (else "Not filled", ₹0). Then walks the day's 5-min candles
  * from the fill time and determines where the broker's GTT OCO would have exited:
  *   - target hit  (LONG: high ≥ target ; SHORT: low ≤ target)
  *   - stop hit    (LONG: low ≤ stop    ; SHORT: high ≥ stop)
@@ -22,10 +23,23 @@ import java.util.List;
 @Component
 public class FuturesCandleReplay {
 
+    /** Close reason when the recorded fill price never traded around the fill time (phantom fill). */
+    public static final String NOT_FILLED = "Not filled";
+
+    /** The day series is 5-minute candles (FuturesDayCandleProvider.todayNifty5m). */
+    private static final int CANDLE_MINUTES = 5;
+
     public record ReplayResult(BigDecimal exitPrice, String closeReason, BigDecimal realizedPnl) {}
 
     public ReplayResult replay(List<IntradayCandle> dayCandles, BigDecimal entry, BigDecimal target,
                                BigDecimal stop, TradeDirection direction, OffsetDateTime fillTime, long quantity) {
+        // Safety net: the position can only exist if the fill price actually traded around the fill
+        // time. If candles exist for that window and none of them spans the fill price, the fill was
+        // phantom — book nothing rather than replay a trade that could not have happened.
+        if (!fillPriceTraded(dayCandles, entry, fillTime)) {
+            return new ReplayResult(entry, NOT_FILLED, BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
+        }
+
         List<IntradayCandle> after = dayCandles.stream()
                 .filter(c -> !c.time().isBefore(fillTime))   // from the fill candle onward
                 .toList();
@@ -58,5 +72,24 @@ public class FuturesCandleReplay {
                 .setScale(2, RoundingMode.HALF_UP);
 
         return new ReplayResult(exit, reason, pnl);
+    }
+
+    /**
+     * True when some candle starting within one candle of the fill time spans the fill price — i.e.
+     * the confirming candle that just closed, or the one in progress at the fill. When no candle
+     * covers that window at all (data gap), the fill cannot be checked and is given the benefit of
+     * the doubt: missing data must never void a real trade.
+     */
+    private boolean fillPriceTraded(List<IntradayCandle> dayCandles, BigDecimal fillPrice, OffsetDateTime fillTime) {
+        OffsetDateTime from = fillTime.minusMinutes(CANDLE_MINUTES);
+        OffsetDateTime to = fillTime.plusMinutes(CANDLE_MINUTES);
+        List<IntradayCandle> window = dayCandles.stream()
+                .filter(c -> !c.time().isBefore(from) && !c.time().isAfter(to))
+                .toList();
+        if (window.isEmpty()) {
+            return true;
+        }
+        return window.stream().anyMatch(c ->
+                c.low().compareTo(fillPrice) <= 0 && c.high().compareTo(fillPrice) >= 0);
     }
 }

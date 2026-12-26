@@ -21,6 +21,9 @@ import java.util.UUID;
  * both reads LEFT JOIN both tables and take the owner as COALESCE of the two. Joining only
  * {@code trades} (the original bug) left every futures critical alert invisible to its owner —
  * the join missed, the owner resolved NULL, and the scope filter dropped the row for non-admins.
+ *
+ * <p>Since V130 the writer also stamps {@code critical_alerts.user_profile_id} itself; it is taken
+ * first, so alerts whose trade row is gone (or that never had one) still reach their owner.
  */
 @Repository
 public class CriticalAlertRepository {
@@ -51,7 +54,7 @@ public class CriticalAlertRepository {
                 + "LEFT JOIN " + futuresTable + " f ON f.id = ca.trade_id "
                 + "WHERE ca.status = 'LIVE' "
                 + "  AND (CAST(? AS UUID) IS NULL "
-                + "       OR COALESCE(t.user_profile_id, f.user_profile_id) = CAST(? AS UUID)) "
+                + "       OR COALESCE(ca.user_profile_id, t.user_profile_id, f.user_profile_id) = CAST(? AS UUID)) "
                 + "ORDER BY ca.created_at DESC";
         Object scopeVal = scope != null ? scope.toString() : null;
         return jdbc.queryForList(sql, scopeVal, scopeVal);
@@ -67,7 +70,7 @@ public class CriticalAlertRepository {
      * unattributed — visible to admins only.
      */
     public Optional<AlertOwnership> findAlertOwner(UUID alertId) {
-        String sql = "SELECT COALESCE(t.user_profile_id, f.user_profile_id) AS owner "
+        String sql = "SELECT COALESCE(ca.user_profile_id, t.user_profile_id, f.user_profile_id) AS owner "
                 + "FROM " + table + " ca "
                 + "LEFT JOIN " + tradesTable + " t ON t.id = ca.trade_id "
                 + "LEFT JOIN " + futuresTable + " f ON f.id = ca.trade_id "

@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Email Trade Alerts — Design (SMTP + Outbox)</title>
+<style>
+:root {
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  --text-primary: #0F172A; --text-secondary: #334155; --text-muted: #64748B;
+  --border: #E2E8F0; --border-strong: #94A3B8;
+  --surface-1: #FFFFFF; --surface-2: #F8FAFC;
+  --bg-accent: #EFF6FF; --border-accent: #BFDBFE; --text-accent: #1D4ED8;
+  --bg-success: #F0FDF4; --border-success: #86EFAC; --text-success: #15803D;
+  --bg-danger: #FEF2F2; --border-danger: #FECACA; --text-danger: #B91C1C;
+  --bg-warning: #FFFBEB; --border-warning: #FDE68A; --text-warning: #92400E;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text-primary: #F1F5F9; --text-secondary: #CBD5E1; --text-muted: #94A3B8;
+    --border: #334155; --border-strong: #475569;
+    --surface-1: #1E293B; --surface-2: #0F172A;
+    --bg-accent: #1E3A5F; --border-accent: #2563EB; --text-accent: #93C5FD;
+    --bg-success: #052E16; --border-success: #166534; --text-success: #86EFAC;
+    --bg-danger: #450A0A; --border-danger: #991B1B; --text-danger: #FCA5A5;
+    --bg-warning: #451A03; --border-warning: #92400E; --text-warning: #FCD34D;
+  }
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:var(--font-sans);background:var(--surface-1);color:var(--text-primary);padding:32px;line-height:1.55}
+main{max-width:920px;margin:0 auto}
+h1{font-size:24px;margin-bottom:4px}
+.sub{color:var(--text-muted);font-size:13px;margin-bottom:24px}
+h2{font-size:18px;margin:36px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--border)}
+h3{font-size:15px;margin:22px 0 8px;color:var(--text-secondary)}
+p,li{font-size:14px;color:var(--text-secondary)}
+ul,ol{padding-left:22px;margin:6px 0 10px}
+li{margin:4px 0}
+code{font-family:var(--font-mono);font-size:12.5px;background:var(--surface-2);border:1px solid var(--border);border-radius:4px;padding:1px 5px}
+pre{font-family:var(--font-mono);font-size:12.5px;background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:12px 14px;overflow-x:auto;margin:8px 0 14px;color:var(--text-primary)}
+pre code{background:none;border:none;padding:0}
+table{width:100%;border-collapse:collapse;margin:8px 0 16px;font-size:13px}
+th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--border);vertical-align:top;color:var(--text-secondary)}
+th{background:var(--surface-2);color:var(--text-primary);font-weight:600}
+.toc{background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:12px 18px;margin-bottom:8px}
+.toc a{color:var(--text-accent);text-decoration:none;font-size:14px}
+.note{border-left:4px solid var(--border-accent);background:var(--bg-accent);padding:10px 14px;border-radius:6px;margin:10px 0}
+.warn{border-left:4px solid var(--border-warning);background:var(--bg-warning);padding:10px 14px;border-radius:6px;margin:10px 0}
+.warn p,.warn li{color:var(--text-warning)}
+.ok{border-left:4px solid var(--border-success);background:var(--bg-success);padding:10px 14px;border-radius:6px;margin:10px 0}
+.ok p,.ok li{color:var(--text-success)}
+.tag{display:inline-block;font-size:11px;font-weight:600;padding:1px 7px;border-radius:10px;border:1px solid var(--border-strong);color:var(--text-secondary)}
+.tag.new{border-color:var(--border-success);color:var(--text-success);background:var(--bg-success)}
+.tag.chg{border-color:var(--border-warning);color:var(--text-warning);background:var(--bg-warning)}
+.tag.you{border-color:var(--border-accent);color:var(--text-accent);background:var(--bg-accent)}
+.diagram{background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:14px;margin:10px 0 16px}
+svg text{font-family:var(--font-sans)}
+.q{background:var(--bg-warning);border:1px solid var(--border-warning);border-radius:8px;padding:12px 16px}
+.q li{color:var(--text-warning)}
+</style>
+</head>
+<body>
+<main>
+<h1>Email Trade Alerts — Design</h1>
+<div class="sub">SMTP (Gmail App Password) · Transactional Outbox · core-module, wired into Agent 3 &amp; Agent 5 · Draft for approval · 26 Dec 2026</div>
+
+<div class="toc">
+  <a href="#why">0. Why SMTP and not the Google login app</a><br>
+  <a href="#config">1. Configuration steps</a><br>
+  <a href="#hld">2. High-level design</a><br>
+  <a href="#lld">3. Low-level design</a><br>
+  &nbsp;&nbsp;&nbsp;<a href="#db">3.1 Database (V130)</a> · <a href="#classes">3.2 Classes</a> · <a href="#flow">3.3 Relay flow</a> · <a href="#cfg">3.4 Config</a> · <a href="#events">3.5 Events</a> · <a href="#email">3.6 Email format</a> · <a href="#tests">3.7 Tests</a><br>
+  <a href="#decisions">4. Defaults to confirm</a>
+</div>
+
+<!-- ───────────────────────────── 0 ───────────────────────────── -->
+<h2 id="why">0. Why SMTP and not the existing Google OAuth login app</h2>
+<p>The Google login app (scope <code>openid email profile</code>) is still used. It supplies each user's <b>recipient address</b> (<code>user_profiles.email</code>). It is <b>not</b> used to send mail:</p>
+<ul>
+  <li>Sending through Google with OAuth needs the <code>gmail.send</code> or <code>mail.google.com</code> scope. Google classes these as <b>restricted</b> scopes, so production use needs app verification and a paid security assessment.</li>
+  <li>While the app stays in "Testing" mode, refresh tokens expire every <b>7 days</b>, so alerts would stop each week without warning.</li>
+  <li>Every user would have to grant "send email as you", and we would have to store their Gmail tokens.</li>
+</ul>
+<div class="ok"><p><b>Decision:</b> one dedicated sender account sends over plain SMTP on port 587 with an App Password. Moving to Brevo, SES or Azure Communication Services later is a config change only.</p></div>
+
+<!-- ───────────────────────────── 1 ───────────────────────────── -->
+<h2 id="config">1. Configuration steps</h2>
+<table>
+  <tr><th style="width:36px">#</th><th>Step</th><th style="width:90px">Who</th><th style="width:90px">Status</th></tr>
+  <tr><td>1</td><td>Create a dedicated sender Gmail (e.g. <code>zupptrade.alerts@gmail.com</code>)</td><td><span class="tag you">You</span></td><td>Done</td></tr>
+  <tr><td>2</td><td>Turn on 2-Step Verification, create an App Password (16 characters; <b>drop the spaces</b>)</td><td><span class="tag you">You</span></td><td>Done</td></tr>
+  <tr><td>3</td><td>Add the mail variables to the <b>Azure VM</b> <code>.env</code>, in the folder you run <code>docker compose</code> from (this PC only has <code>.env.example</code>)</td><td><span class="tag you">You</span></td><td>Pending</td></tr>
+  <tr><td>4</td><td>Map those variables into the <b>agent3</b> and <b>agent5</b> services in <code>docker-compose.yml</code>, and document them in <code>.env.example</code></td><td>Claude</td><td>With code</td></tr>
+  <tr><td>5</td><td>Build, push images, deploy; Flyway applies <b>V130</b></td><td><span class="tag you">You</span></td><td>After code</td></tr>
+  <tr><td>6</td><td>Check your profile has an email: <code>SELECT id, email, notify_email_enabled FROM user_profiles;</code></td><td><span class="tag you">You</span></td><td>After deploy</td></tr>
+  <tr><td>7</td><td>Send a test with <code>POST /api/v1/agent3/notifications/test</code> (admin); the email should arrive within ~10 s</td><td><span class="tag you">You</span></td><td>After deploy</td></tr>
+  <tr><td>8</td><td>Optional: a Gmail filter on <code>subject:[CRITICAL]</code> → never Spam, mark Important, own notification sound</td><td><span class="tag you">You</span></td><td>Optional</td></tr>
+</table>
+<h3>Variables for the Azure VM <code>.env</code></h3>
+<pre><code>SPRING_MAIL_HOST=smtp.gmail.com
+SPRING_MAIL_PORT=587
+SPRING_MAIL_USERNAME=&lt;sender gmail&gt;
+SPRING_MAIL_PASSWORD=&lt;16-char app password, no spaces&gt;
+ZUPPTRADE_NOTIFY_ENABLED=true
+ZUPPTRADE_NOTIFY_EMAIL_FROM=ZuppTrade Alerts &lt;sender gmail&gt;
+ZUPPTRADE_NOTIFY_ADMIN_RECIPIENTS=&lt;your email&gt;
+ZUPPTRADE_UI_BASE_URL=https://zupptrade.centralindia.cloudapp.azure.com</code></pre>
+<div class="note"><p><b>Local runs:</b> notifications default to <b>off</b> (<code>ZUPPTRADE_NOTIFY_ENABLED=false</code>), so nothing is sent from this PC unless you set the variables as Windows user environment variables or in the IDE run configuration. <b>Azure:</b> outbound port 25 is blocked, but 587 is allowed, so no network change is needed.</p></div>
+
+<!-- ───────────────────────────── 2 ───────────────────────────── -->
+<h2 id="hld">2. High-level design</h2>
+<div class="diagram">
+<svg viewBox="0 0 880 380" width="100%" role="img" aria-label="Outbox architecture">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#64748B"/></marker></defs>
+  <!-- writers -->
+  <rect x="10" y="20" width="200" height="60" rx="8" fill="#EFF6FF" stroke="#BFDBFE"/>
+  <text x="110" y="45" text-anchor="middle" font-size="13" font-weight="600" fill="#1D4ED8">Agent 3 — Monitor</text>
+  <text x="110" y="64" text-anchor="middle" font-size="11" fill="#334155">T1/T2/T3, futures entry, guards</text>
+  <rect x="10" y="100" width="200" height="60" rx="8" fill="#EFF6FF" stroke="#BFDBFE"/>
+  <text x="110" y="125" text-anchor="middle" font-size="13" font-weight="600" fill="#1D4ED8">Agent 5 — Execution</text>
+  <text x="110" y="144" text-anchor="middle" font-size="11" fill="#334155">fills, exits, closes, failures</text>
+  <!-- alert service -->
+  <rect x="270" y="55" width="190" height="70" rx="8" fill="#FFFBEB" stroke="#FDE68A"/>
+  <text x="365" y="82" text-anchor="middle" font-size="13" font-weight="600" fill="#92400E">AlertService (core)</text>
+  <text x="365" y="100" text-anchor="middle" font-size="11" fill="#92400E">1 atomic SQL: notification</text>
+  <text x="365" y="114" text-anchor="middle" font-size="11" fill="#92400E">+ outbox row (owner resolved)</text>
+  <line x1="210" y1="50" x2="268" y2="80" stroke="#64748B" stroke-width="1.5" marker-end="url(#a)"/>
+  <line x1="210" y1="130" x2="268" y2="100" stroke="#64748B" stroke-width="1.5" marker-end="url(#a)"/>
+  <!-- DB -->
+  <rect x="520" y="30" width="350" height="120" rx="8" fill="#F8FAFC" stroke="#94A3B8"/>
+  <text x="695" y="52" text-anchor="middle" font-size="13" font-weight="600" fill="#0F172A">PostgreSQL (shared)</text>
+  <rect x="540" y="64" width="150" height="70" rx="6" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="615" y="88" text-anchor="middle" font-size="12" fill="#0F172A">notifications</text>
+  <text x="615" y="106" text-anchor="middle" font-size="10.5" fill="#64748B">+ user_profile_id filled</text>
+  <text x="615" y="121" text-anchor="middle" font-size="10.5" fill="#64748B">+ dedupe_key</text>
+  <rect x="700" y="64" width="155" height="70" rx="6" fill="#F0FDF4" stroke="#86EFAC"/>
+  <text x="777" y="88" text-anchor="middle" font-size="12" fill="#15803D">notification_outbox</text>
+  <text x="777" y="106" text-anchor="middle" font-size="10.5" fill="#15803D">PENDING → SENDING →</text>
+  <text x="777" y="121" text-anchor="middle" font-size="10.5" fill="#15803D">SENT / FAILED / SKIPPED</text>
+  <line x1="460" y1="90" x2="518" y2="90" stroke="#64748B" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="489" y="82" text-anchor="middle" font-size="10" fill="#64748B">same tx</text>
+  <!-- relays -->
+  <rect x="270" y="215" width="190" height="62" rx="8" fill="#F0FDF4" stroke="#86EFAC"/>
+  <text x="365" y="240" text-anchor="middle" font-size="13" font-weight="600" fill="#15803D">OutboxRelay @ Agent 3</text>
+  <text x="365" y="258" text-anchor="middle" font-size="11" fill="#15803D">every 10 s · SKIP LOCKED</text>
+  <rect x="270" y="295" width="190" height="62" rx="8" fill="#F0FDF4" stroke="#86EFAC"/>
+  <text x="365" y="320" text-anchor="middle" font-size="13" font-weight="600" fill="#15803D">OutboxRelay @ Agent 5</text>
+  <text x="365" y="338" text-anchor="middle" font-size="11" fill="#15803D">every 10 s · SKIP LOCKED</text>
+  <path d="M777 134 L777 200 L462 240" fill="none" stroke="#64748B" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a)"/>
+  <path d="M777 134 L777 200 L462 320" fill="none" stroke="#64748B" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a)"/>
+  <text x="640" y="196" font-size="10.5" fill="#64748B">claim batch (each row to exactly one relay)</text>
+  <!-- channel / smtp -->
+  <rect x="540" y="250" width="150" height="70" rx="8" fill="#EFF6FF" stroke="#BFDBFE"/>
+  <text x="615" y="276" text-anchor="middle" font-size="13" font-weight="600" fill="#1D4ED8">EmailChannel</text>
+  <text x="615" y="294" text-anchor="middle" font-size="11" fill="#334155">NotificationChannel</text>
+  <text x="615" y="308" text-anchor="middle" font-size="11" fill="#334155">(Strategy)</text>
+  <rect x="730" y="250" width="140" height="70" rx="8" fill="#F8FAFC" stroke="#94A3B8"/>
+  <text x="800" y="280" text-anchor="middle" font-size="13" font-weight="600" fill="#0F172A">smtp.gmail.com</text>
+  <text x="800" y="298" text-anchor="middle" font-size="11" fill="#64748B">:587 STARTTLS</text>
+  <line x1="460" y1="270" x2="538" y2="282" stroke="#64748B" stroke-width="1.5" marker-end="url(#a)"/>
+  <line x1="460" y1="320" x2="538" y2="300" stroke="#64748B" stroke-width="1.5" marker-end="url(#a)"/>
+  <line x1="690" y1="285" x2="728" y2="285" stroke="#64748B" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="600" y="355" font-size="10.5" fill="#64748B">no DB transaction open while sending</text>
+</svg>
+</div>
+<h3>Key decisions</h3>
+<ul>
+  <li><b>Transactional outbox.</b> The alert and its outbox row are stored in the <b>same statement</b> as each other, and in the caller's DB transaction when there is one. A trade update that rolls back never sends an email, and a restart never loses an alert.</li>
+  <li><b>No SMTP on the trading path.</b> Agents only write rows; the relay sends later, outside any transaction (CLAUDE.md §19).</li>
+  <li><b>The relay runs in both Agent 3 and Agent 5</b> without ShedLock. A claim with <code>FOR UPDATE SKIP LOCKED</code> gives each row to exactly one relay. A claim expires after 2 minutes, so a row held by an agent that crashed gets picked up again.</li>
+  <li><b>Strategy pattern for channels.</b> <code>NotificationChannel</code> is the interface and <code>EmailChannel</code> the first implementation. WhatsApp, Telegram or push can each be added later as one class.</li>
+  <li><b>Every trade alert</b> (CRITICAL, WARNING, INFO) is emailed. Agents only record what happened; the relay decides who receives it and skips stale rows.</li>
+  <li><b>No alert loop.</b> The relay never raises an alert about its own failures; it logs at ERROR instead.</li>
+  <li><b>Fixes a known bug.</b> Alerts now record their owner (options <i>and</i> futures), which also stops futures critical alerts from being orphaned or shown to the wrong users.</li>
+</ul>
+
+<!-- ───────────────────────────── 3 ───────────────────────────── -->
+<h2 id="lld">3. Low-level design</h2>
+
+<h3 id="db">3.1 Database — <code>V130__notification_outbox.sql</code> <span class="tag new">NEW</span></h3>
+<pre><code>-- per-user email preference (recipient = notify_email, else login email)
+ALTER TABLE user_profiles ADD COLUMN notify_email_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE user_profiles ADD COLUMN notify_email         VARCHAR(255);
+
+-- one-shot events (e.g. first T1 WATCH) — duplicates are silently ignored
+ALTER TABLE notifications ADD COLUMN dedupe_key VARCHAR(150);
+CREATE UNIQUE INDEX uq_notifications_dedupe ON notifications (dedupe_key) WHERE dedupe_key IS NOT NULL;
+
+CREATE TABLE notification_outbox (
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  notification_id UUID NOT NULL REFERENCES notifications(id),
+  channel         VARCHAR(20) NOT NULL,                   -- EMAIL
+  status          VARCHAR(12) NOT NULL DEFAULT 'PENDING'
+                  CHECK (status IN ('PENDING','SENDING','SENT','FAILED','SKIPPED')),
+  attempts        INT NOT NULL DEFAULT 0,
+  next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  claimed_by      VARCHAR(100),                           -- e.g. agent3@host
+  claimed_until   TIMESTAMPTZ,                            -- lease expiry
+  recipient       VARCHAR(255),                           -- audit: who it went to
+  last_error      TEXT,
+  sent_at         TIMESTAMPTZ,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (notification_id, channel)
+);
+CREATE INDEX idx_outbox_due ON notification_outbox (next_attempt_at)
+  WHERE status IN ('PENDING','SENDING');</code></pre>
+
+<h3>Writing an alert (AlertService) <span class="tag chg">CHANGED</span></h3>
+<pre><code>WITH n AS (
+  INSERT INTO notifications (trade_id, user_profile_id, type, event, message, dedupe_key)
+  SELECT ?, COALESCE((SELECT user_profile_id FROM trades              WHERE id = ?),
+                     (SELECT user_profile_id FROM trade_future_ledger WHERE id = ?)),
+         ?, ?, ?, ?
+  ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
+  RETURNING id
+)
+INSERT INTO notification_outbox (notification_id, channel)
+SELECT id, 'EMAIL' FROM n;</code></pre>
+<p>Public methods are unchanged (<code>critical / warning / info</code>); a new overload takes a <code>dedupeKey</code>. <b>It still never throws.</b> <code>CriticalAlertService</code> fills in <code>user_profile_id</code> the same way.</p>
+
+<h3 id="classes">3.2 Classes — <code>core-module</code>, package <code>com.the3Cgrp.zupptrade.core.notify</code></h3>
+<table>
+  <tr><th style="width:230px">Class</th><th style="width:80px"></th><th>Responsibility</th></tr>
+  <tr><td><code>AlertService</code> (core.alert)</td><td><span class="tag chg">CHANGED</span></td><td>Owner resolution, dedupe key, outbox row written in the same statement</td></tr>
+  <tr><td><code>CriticalAlertService</code> (core.alert)</td><td><span class="tag chg">CHANGED</span></td><td>Fills in <code>user_profile_id</code> (fixes the futures alert leak)</td></tr>
+  <tr><td><code>NotificationChannel</code></td><td><span class="tag new">NEW</span></td><td>Interface (Strategy): <code>ChannelType type()</code>, <code>void send(OutboundMessage)</code>; throws <code>NotificationDeliveryException</code></td></tr>
+  <tr><td><code>EmailChannel</code></td><td><span class="tag new">NEW</span></td><td><code>JavaMailSender</code> + <code>MimeMessageHelper</code>; sends plain-text and HTML parts</td></tr>
+  <tr><td><code>OutboundMessage</code> (record)</td><td><span class="tag new">NEW</span></td><td><code>to, cc, subject, textBody, htmlBody</code></td></tr>
+  <tr><td><code>NotificationRenderer</code></td><td><span class="tag new">NEW</span></td><td>Builds the subject and body; looks up the trade code from trades or the futures ledger; HTML-escapes every value</td></tr>
+  <tr><td><code>RecipientResolver</code></td><td><span class="tag new">NEW</span></td><td>Owner's <code>notify_email</code> → login <code>email</code>, only if <code>notify_email_enabled</code>; no owner → admin recipients; CCs admins on CRITICAL</td></tr>
+  <tr><td><code>OutboxRepository</code></td><td><span class="tag new">NEW</span></td><td>JdbcTemplate SQL: <code>claimBatch, loadForSend, markSent, scheduleRetry, markFailed, markSkipped</code></td></tr>
+  <tr><td><code>OutboxRelay</code></td><td><span class="tag new">NEW</span></td><td><code>@Scheduled(fixedDelay)</code> loop; each row handled on its own, so one bad row never blocks the rest</td></tr>
+  <tr><td><code>NotificationProperties</code></td><td><span class="tag new">NEW</span></td><td><code>zupptrade.notify.*</code> settings</td></tr>
+  <tr><td><code>NotificationAutoConfiguration</code></td><td><span class="tag new">NEW</span></td><td>Active only when <code>zupptrade.notify.enabled=true</code>; adds <code>@EnableScheduling</code> (Agent 5 has no scheduler today); <code>EmailChannel</code> only when a <code>JavaMailSender</code> bean exists</td></tr>
+</table>
+<p><b>Agent wiring:</b> <code>spring-boot-starter-mail</code> is <i>optional</i> in core-module and added explicitly to agent3 and agent5. Agent 3 gets an admin-only test endpoint <code>POST /api/v1/agent3/notifications/test</code>.</p>
+
+<h3 id="flow">3.3 Relay flow (every 10 s, in each agent)</h3>
+<pre><code>1. CLAIM  (single autocommit statement — no tx held during send)
+   UPDATE notification_outbox
+      SET status='SENDING', claimed_by=:me, claimed_until=NOW()+:lease, attempts=attempts+1
+    WHERE id IN (SELECT id FROM notification_outbox
+                  WHERE (status='PENDING' AND next_attempt_at &lt;= NOW())
+                     OR (status='SENDING' AND claimed_until &lt; NOW())   -- crashed relay
+                  ORDER BY created_at LIMIT :batch
+                  FOR UPDATE SKIP LOCKED)
+   RETURNING id, notification_id, channel, attempts;
+
+2. for each claimed row:
+     n = load notification (+ owner, trade code)
+     if n.created_at older than max-age (30 min)      → SKIPPED "stale"
+     to = RecipientResolver.resolve(n)
+     if to is empty (opted out / no email)           → SKIPPED "no recipient"
+     msg = NotificationRenderer.render(n)
+     try   channel.send(msg)                          → SENT (sent_at, recipient)
+     catch if attempts &lt; 3 → PENDING, next_attempt_at = NOW() + backoff[attempts]  (30s, 2m, 10m)
+           else           → FAILED, last_error, log.error  (never re-alerts)</code></pre>
+<p>Timeouts: SMTP connect / read / write are 10 s each. Retries happen across relay cycles (max 3), never as in-thread sleeps.</p>
+
+<h3 id="cfg">3.4 Config (core defaults; env overrides)</h3>
+<pre><code>zupptrade:
+  notify:
+    enabled: ${ZUPPTRADE_NOTIFY_ENABLED:false}
+    relay:
+      poll-interval: PT10S
+      batch-size: 20
+      lease: PT2M
+      max-attempts: 3
+      backoff: [PT30S, PT2M, PT10M]
+      max-age: PT30M                  # older alerts are SKIPPED, not sent late
+    email:
+      from: ${ZUPPTRADE_NOTIFY_EMAIL_FROM:}
+      admin-recipients: ${ZUPPTRADE_NOTIFY_ADMIN_RECIPIENTS:}
+      cc-admin-on-critical: true
+      ui-base-url: ${ZUPPTRADE_UI_BASE_URL:}
+
+spring:
+  mail:                                # host/port/username/password from SPRING_MAIL_* env
+    properties.mail.smtp:
+      auth: true
+      starttls.enable: true
+      connectiontimeout: 10000
+      timeout: 10000
+      writetimeout: 10000</code></pre>
+
+<h3 id="events">3.5 Trade events emailed</h3>
+<p><b>Already raised today (kept as-is):</b> every CRITICAL (exit_failed, rollback_failed, status_update_failed, ledger_write_failed, futures_gtt_handoff_failed, futures_not_filled, futures_eod_unresolved, readjust_* failures, partial_close_corrupted), plus regime_deviation, regime_guard_exit, vix_extreme_pause, readjust_success / no_reentry, external_close, expiry_settled / no_config, futures_gtt_placed, futures_closed.</p>
+<p><b>New alerts for success paths</b> (today these raise nothing):</p>
+<table>
+  <tr><th>Agent</th><th>Event</th><th>Severity</th><th>When</th><th>Dedupe key</th></tr>
+  <tr><td>5</td><td><code>entry_filled</code></td><td>INFO</td><td>Options legs filled → ACTIVE (fills, net premium)</td><td><code>entry_filled:{tradeId}</code></td></tr>
+  <tr><td>5</td><td><code>slippage_alert</code></td><td>WARNING</td><td>Actual net premium &lt; expected × 0.90</td><td><code>slippage:{tradeId}</code></td></tr>
+  <tr><td>5</td><td><code>exit_completed</code></td><td>INFO</td><td>Options trade CLOSED (reason, P&amp;L)</td><td><code>exit_completed:{tradeId}</code></td></tr>
+  <tr><td>3</td><td><code>t1_watch</code></td><td>WARNING</td><td><b>First</b> WATCH for the trade only (not every 5-min cycle)</td><td><code>t1_watch:{tradeId}</code></td></tr>
+  <tr><td>3</td><td><code>readjust_triggered</code></td><td>WARNING</td><td>T2 READJUST decision</td><td><code>readjust:{tradeId}:{date}</code></td></tr>
+  <tr><td>3</td><td><code>exit_triggered</code></td><td>WARNING</td><td>T3 / VIX spike / regime guard decision, before Agent 5 is called</td><td><code>exit_triggered:{tradeId}</code></td></tr>
+  <tr><td>3</td><td><code>futures_entry_confirmed</code></td><td>INFO</td><td>Plan CONFIRMED (trigger price, shifted stop)</td><td><code>fut_confirmed:{planId}</code></td></tr>
+  <tr><td>3</td><td><code>futures_invalidated</code></td><td>INFO</td><td>Armed plan invalidated (stop touched / close back inside)</td><td><code>fut_invalidated:{planId}</code></td></tr>
+</table>
+
+<h3 id="email">3.6 Email format</h3>
+<pre><code>Subject: [CRITICAL] FUT-20261226-003 · Exit failed
+Subject: [EXIT] ZT-20261229-002 · Closed — Target hit · P&amp;L +₹12,931.10
+Subject: [WATCH] ZT-20261229-002 · T1 watch — Nifty 23,900
+
+Body (HTML table + plain-text copy):
+  Severity   CRITICAL
+  Trade      FUT-20261226-003
+  Event      Exit failed
+  Time       26 Dec 2026, 14:47 IST
+  Details    &lt;the alert message as written by the agent&gt;
+  [ Open in ZuppTrade ]  → ZUPPTRADE_UI_BASE_URL</code></pre>
+<div class="warn"><p>Emails never include tokens, API keys or account numbers. They carry only the trade code, levels and P&amp;L already shown in the UI.</p></div>
+
+<h3 id="tests">3.7 Tests</h3>
+<ul>
+  <li><b>AlertService:</b> owner resolved for an options trade and a futures plan; a duplicate dedupe key inserts nothing; outbox row created alongside; still never throws.</li>
+  <li><b>OutboxRelay:</b> success → SENT; failure → retry with backoff, FAILED after 3 attempts; opted-out or no email → SKIPPED; stale → SKIPPED; expired claim picked up again.</li>
+  <li><b>NotificationRenderer:</b> subject format and HTML escaping. <b>RecipientResolver:</b> override, login email, admin fallback, CC on CRITICAL.</li>
+  <li><b>EmailChannel:</b> tested with a mocked <code>JavaMailSender</code> (no real SMTP).</li>
+  <li><b>DB-backed IT:</b> two relays claiming at once never get the same row.</li>
+  <li>New success alerts: Agent 5 (entry_filled, exit_completed) and Agent 3 (t1_watch once only, futures_entry_confirmed).</li>
+</ul>
+
+<!-- ───────────────────────────── 4 ───────────────────────────── -->
+<h2 id="decisions">4. Defaults to confirm</h2>
+<div class="q">
+<ol>
+  <li><b>Opt-in default:</b> <code>notify_email_enabled</code> defaults to <b>TRUE</b>, so every user gets emails about their own trades and can switch them off. A UI toggle is a small follow-up.</li>
+  <li><b>Admin CC:</b> admins get a copy of every CRITICAL alert, for any user.</li>
+  <li><b>Staleness:</b> alerts older than <b>30 minutes</b> (e.g. after downtime) are skipped rather than emailed late.</li>
+  <li><b>Scope:</b> every alert severity is emailed (CRITICAL, WARNING, INFO), including the new success-path events in §3.5.</li>
+</ol>
+</div>
+<h2 id="asbuilt">5. As built — differences from the draft (26 Dec 2026)</h2>
+<ul>
+  <li><b>Relay thread:</b> <code>OutboxRelay</code> runs on its <b>own daemon thread</b> (<code>SmartLifecycle</code>) instead of <code>@Scheduled</code>. Spring's default scheduler has a single thread shared with Agent 3's monitoring and futures jobs, and a send waiting on its 10 s SMTP timeout must never delay them. Agent 5 therefore needs no <code>@EnableScheduling</code>.</li>
+  <li><b>More dedupe keys</b> (alerts a 5-min loop would otherwise repeat): <code>regime_deviation</code> and <code>vix_extreme_pause</code> once per trade per day; <code>exit_failed</code> (Agent 3 and Agent 5) once per trade per <b>hour</b>. The critical_alerts card is still recorded on every failure.</li>
+  <li><b>Blank SMTP host:</b> docker-compose passes unset variables as empty strings. An email channel whose host is blank is left out of the relay (logged warning) instead of failing every send.</li>
+  <li><b>Agent 4:</b> the critical-alert reader now prefers the owner stamped on the row (<code>COALESCE(ca.user_profile_id, …)</code>).</li>
+  <li><b>VM simulation:</b> <code>scripts/test-email-alerts.sh check | test | simulate | status</code> runs on the Azure VM. It calls Agent 3 from inside its container using the container's own <code>X_API_KEY</code>. <code>simulate</code> queues 9 emails, one per trade-trigger alert, each marked [SIMULATION], and creates no trade, order or critical-alert card. New endpoints: <code>POST …/notifications/simulate</code> and <code>GET …/notifications/outbox?since=&amp;limit=</code>. They accept an admin JWT or a valid internal X-API-Key (flagged by <code>UserIdentityFilter.INTERNAL_CALLER_ATTR</code>).</li>
+  <li><b>Test endpoint</b> from the browser console on the logged-in UI (admin): <code>fetch('/api/agent3/notifications/test',{method:'POST',headers:{Authorization:'Bearer '+localStorage.getItem('zupp.access_token')}}).then(r=&gt;r.json()).then(console.log)</code></li>
+</ul>
+
+<p style="margin-top:24px;font-size:12px;color:var(--text-muted)">Out of scope for this slice: WhatsApp / Telegram / push channels (slot in as new <code>NotificationChannel</code> classes), UI preference toggle, delivery-status webhooks.</p>
+</main>
+</body>
+</html>

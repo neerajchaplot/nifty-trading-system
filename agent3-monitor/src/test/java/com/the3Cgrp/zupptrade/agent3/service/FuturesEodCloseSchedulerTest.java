@@ -34,7 +34,8 @@ class FuturesEodCloseSchedulerTest {
 
     private FuturesPlanRow filled(String code) {
         return new FuturesPlanRow(UUID.randomUUID(), code, "LONG_ROTATION",
-                new BigDecimal("24280"), FuturePlanStatus.FILLED);
+                new BigDecimal("24280"), new BigDecimal("24237"), FuturePlanStatus.FILLED, null,
+                null, null, null, null);
     }
 
     @Test
