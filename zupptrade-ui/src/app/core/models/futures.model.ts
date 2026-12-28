@@ -67,6 +67,19 @@ export interface FuturesArmCard {
   reachability?: ArmReachability | null;
 }
 
+/** Trailing-stop phase of a filled futures position (Agent 3, every 5 min). */
+export type FuturesStopPhase = 'INITIAL' | 'BREAKEVEN' | 'TRAILING' | 'LOCKED';
+
+/** A filled plan's live position: the fill and its trailing stop. */
+export interface FuturesPosition {
+  fillPrice: number;
+  initialStop: number;       // stop at entry (slippage-shifted)
+  currentStop: number;       // stop in force now — only ever moves in the trade's favour
+  stopPhase: FuturesStopPhase;
+  bestClose?: number | null; // best completed 5-min close since the fill
+  stopMovedAt?: string | null;
+}
+
 /** Full futures trade card — all four arms plus every calculation. */
 export interface FuturesPlanCard {
   planId: string;
@@ -93,4 +106,5 @@ export interface FuturesPlanCard {
   noTradeReason?: string | null;
   arms: FuturesArmCard[];
   createdAt: string;
+  position?: FuturesPosition | null;   // set once the plan is filled
 }

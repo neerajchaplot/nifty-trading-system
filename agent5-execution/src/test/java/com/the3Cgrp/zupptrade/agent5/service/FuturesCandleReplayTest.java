@@ -1,6 +1,9 @@
 package com.the3Cgrp.zupptrade.agent5.service;
 
 import com.the3Cgrp.zupptrade.agent5.service.FuturesCandleReplay.ReplayResult;
+import com.the3Cgrp.zupptrade.core.futures.FuturesExitEngine;
+import com.the3Cgrp.zupptrade.core.futures.FuturesExitEngine.TrailPhase;
+import com.the3Cgrp.zupptrade.core.futures.TrailingStopProperties;
 import com.the3Cgrp.zupptrade.core.upstox.client.UpstoxIntradayCandleClient.IntradayCandle;
 import com.the3Cgrp.zupptrade.shared.enums.TradeDirection;
 import org.junit.jupiter.api.Test;
@@ -18,7 +21,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class FuturesCandleReplayTest {
 
-    private final FuturesCandleReplay replay = new FuturesCandleReplay();
+    private final FuturesCandleReplay replay =
+            new FuturesCandleReplay(new FuturesExitEngine(new TrailingStopProperties()));
 
     private static final BigDecimal ENTRY = new BigDecimal("24280");
     private static final BigDecimal TARGET = new BigDecimal("24357");
@@ -146,5 +150,44 @@ class FuturesCandleReplayTest {
 
         assertThat(r.closeReason()).isEqualTo("Target hit");
         assertThat(r.realizedPnl()).isEqualByComparingTo("5200.00"); // (24357-24277)*65
+    }
+
+    // ── Trailing stop (Dec 2026) ───────────────────────────────────────────────
+    // Long 24280 → target 24357 (77 pts): breakeven at close ≥ 24318.50, cap +38.50 at close ≥ 24337.75.
+
+    @Test
+    void trailedStop_isHitAfterTheMove_booksTheLockedProfit_notTheOriginalLoss() {
+        ReplayResult r = replay.replay(List.of(
+                c(20, "24280", "24345", "24275", "24340"),   // 81% → stop locked at 24318.50
+                c(25, "24340", "24342", "24310", "24315")),  // falls back through 24318.50
+                ENTRY, TARGET, STOP, TradeDirection.LONG, FILL, 65);
+
+        assertThat(r.closeReason()).isEqualTo("Trailing stop (+38.50 pts locked)");
+        assertThat(r.exitPrice()).isEqualByComparingTo("24318.50");
+        assertThat(r.realizedPnl()).isEqualByComparingTo("2502.50");   // 38.50 × 65
+        assertThat(r.trail().phase()).isEqualTo(TrailPhase.LOCKED);
+        assertThat(r.exitCandleStart()).isEqualTo(c(25, "0", "0", "0", "0").time());
+    }
+
+    @Test
+    void intradayCheck_noLevelHit_leavesThePositionOpen_withTheCurrentStop() {
+        ReplayResult r = replay.replay(List.of(
+                c(20, "24280", "24325", "24275", "24320")),  // 52% → stop just past breakeven, nothing hit
+                ENTRY, TARGET, STOP, TradeDirection.LONG, FILL, 65, false);
+
+        assertThat(r.exited()).isFalse();
+        assertThat(r.exitPrice()).isNull();
+        assertThat(r.realizedPnl()).isNull();
+        assertThat(r.trail().stop()).isEqualByComparingTo("24283.00");    // 24280 + 2 × 1.5 pts past halfway
+    }
+
+    @Test
+    void endOfDay_noLevelHit_stillSquaresOff() {
+        ReplayResult r = replay.replay(List.of(
+                c(20, "24280", "24325", "24275", "24320")),
+                ENTRY, TARGET, STOP, TradeDirection.LONG, FILL, 65, true);
+
+        assertThat(r.closeReason()).isEqualTo("Square-off");
+        assertThat(r.exitPrice()).isEqualByComparingTo("24320");
     }
 }

@@ -118,6 +118,22 @@ public class FutureTradeLedgerEntity {
     @Column(name = "fill_price", precision = 10, scale = 2)
     private BigDecimal fillPrice;
 
+    // ── Written by Agent 3 (V129 / V131); read-only here so a save from Agent 2 can never clobber them.
+    @Column(name = "effective_stop_price", precision = 10, scale = 2, insertable = false, updatable = false)
+    private BigDecimal effectiveStopPrice;
+
+    @Column(name = "current_stop_price", precision = 10, scale = 2, insertable = false, updatable = false)
+    private BigDecimal currentStopPrice;
+
+    @Column(name = "stop_phase", length = 12, insertable = false, updatable = false)
+    private String stopPhase;
+
+    @Column(name = "best_close", precision = 10, scale = 2, insertable = false, updatable = false)
+    private BigDecimal bestClose;
+
+    @Column(name = "stop_moved_at", insertable = false, updatable = false)
+    private OffsetDateTime stopMovedAt;
+
     @Column(name = "realized_pnl", precision = 12, scale = 2)
     private BigDecimal realizedPnl;
 
@@ -152,6 +168,11 @@ public class FutureTradeLedgerEntity {
     }
 
     public UUID getId() { return id; }
+    public BigDecimal getEffectiveStopPrice() { return effectiveStopPrice; }
+    public BigDecimal getCurrentStopPrice() { return currentStopPrice; }
+    public String getStopPhase() { return stopPhase; }
+    public BigDecimal getBestClose() { return bestClose; }
+    public OffsetDateTime getStopMovedAt() { return stopMovedAt; }
     public String getPlanCode() { return planCode; }
     public void setPlanCode(String planCode) { this.planCode = planCode; }
     public UUID getAgent1SignalId() { return agent1SignalId; }

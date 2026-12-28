@@ -32,12 +32,25 @@ public class FuturesEntryProperties {
     private BigDecimal entryZoneGapFraction = new BigDecimal("0.5");
 
     /**
+     * Slack on every confirming close, as a fraction of the band gap. Upside arms (buy the dip,
+     * breakout) count a close above level − tolerance; downside arms (sell the rise, breakdown) a
+     * close below level + tolerance. 0 = closes must clear the level exactly. Must be 0 ≤ x &lt; 0.5
+     * (the entry-zone half width), else a "confirmation" could sit further from the level than the zone.
+     */
+    private BigDecimal closeToleranceGapFraction = new BigDecimal("0.10");
+
+    /**
      * Last entry check. A candle that completes at or before this time can still confirm an entry
      * (so the 14:45 check itself may enter); plans still unconfirmed after it EXPIRE. Intraday
      * positions are squared off before the close, so late entries have little room to work.
      */
     private LocalTime cutoffTime = LocalTime.of(14, 45);
 
+    /**
+     * The exit watcher stops after this time: the last 5-min candle (15:25) completes at 15:30, and the
+     * 15:45 EOD settlement squares off anything still open.
+     */
+    private LocalTime exitWatchEndTime = LocalTime.of(15, 31);
     /** IST — the container runs UTC but the trading window is Asia/Kolkata. */
     private String zone = "Asia/Kolkata";
 
@@ -51,8 +64,18 @@ public class FuturesEntryProperties {
     public void setBreakoutRequiredCloses(int v) { this.breakoutRequiredCloses = v; }
     public BigDecimal getEntryZoneGapFraction() { return entryZoneGapFraction; }
     public void setEntryZoneGapFraction(BigDecimal v) { this.entryZoneGapFraction = v; }
+    public BigDecimal getCloseToleranceGapFraction() { return closeToleranceGapFraction; }
+    public void setCloseToleranceGapFraction(BigDecimal v) {
+        if (v == null || v.signum() < 0 || v.compareTo(new BigDecimal("0.5")) >= 0) {
+            throw new IllegalArgumentException(
+                    "agent3.futures.close-tolerance-gap-fraction must be >= 0 and < 0.5, got " + v);
+        }
+        this.closeToleranceGapFraction = v;
+    }
     public LocalTime getCutoffTime() { return cutoffTime; }
     public void setCutoffTime(LocalTime cutoffTime) { this.cutoffTime = cutoffTime; }
+    public LocalTime getExitWatchEndTime() { return exitWatchEndTime; }
+    public void setExitWatchEndTime(LocalTime v) { this.exitWatchEndTime = v; }
     public String getZone() { return zone; }
     public void setZone(String zone) { this.zone = zone; }
 }

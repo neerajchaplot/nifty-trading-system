@@ -20,6 +20,7 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 
@@ -36,7 +37,12 @@ import static net.logstash.logback.argument.StructuredArguments.kv;
  *                fill price never traded around the fill time, the plan is VOIDED (₹0) instead.
  *
  * The stop used is the slippage-shifted effective stop when Agent 3 recorded one (V129), else the
- * planned stop.
+ * planned stop; the replay then trails it on the closes (core FuturesExitEngine, V131).
+ *
+ * Agent 3 also calls this intraday with {@code onlyIfExited=true} as soon as its 5-min check sees a
+ * SIMULATION position hit its target or stop: the replay books the close right away when a level was
+ * hit, and otherwise leaves the position open (no square-off). LIVE positions are closed by the
+ * broker's GTT, so an intraday call is a no-op for them.
  */
 @Service
 public class FuturesCloseService {
@@ -44,6 +50,7 @@ public class FuturesCloseService {
     private static final Logger log = LoggerFactory.getLogger(FuturesCloseService.class);
     private static final String LOT_SIZE_KEY = "nifty.lot.size";
     private static final BigDecimal CLOSE_REASON_TOLERANCE_PTS = new BigDecimal("25");
+    private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
 
     private final JdbcTemplate jdbc;
     private final UpstoxOrderClient orderClient;
@@ -60,7 +67,16 @@ public class FuturesCloseService {
         this.dayCandleProvider = dayCandleProvider;
     }
 
+    /** End-of-day close: books the exit, squaring off a position that hit neither level. */
     public FuturesCloseResponse closePlan(UUID planId) {
+        return closePlan(planId, false);
+    }
+
+    /**
+     * @param onlyIfExited true for Agent 3's intraday call: close only a SIMULATION position whose
+     *                     target or stop was hit; never square off, never touch a LIVE position.
+     */
+    public FuturesCloseResponse closePlan(UUID planId, boolean onlyIfExited) {
         PlanRow plan = readPlan(planId);
         if (plan == null) {
             throw new IllegalArgumentException("Futures plan not found: " + planId);
@@ -73,14 +89,17 @@ public class FuturesCloseService {
             return new FuturesCloseResponse(planId, null, null, plan.status.name(), "Not a live position");
         }
 
-        return "SIMULATION".equalsIgnoreCase(plan.accountMode)
-                ? closeSimulated(planId, plan)
-                : closeLive(planId, plan);
+        boolean simulated = "SIMULATION".equalsIgnoreCase(plan.accountMode);
+        if (onlyIfExited && !simulated) {
+            return new FuturesCloseResponse(planId, null, null, plan.status.name(),
+                    "Live position: the broker GTT owns the exit");
+        }
+        return simulated ? closeSimulated(planId, plan, !onlyIfExited) : closeLive(planId, plan);
     }
 
     // ── SIMULATION: candle replay ──────────────────────────────────────────────
 
-    private FuturesCloseResponse closeSimulated(UUID planId, PlanRow plan) {
+    private FuturesCloseResponse closeSimulated(UUID planId, PlanRow plan, boolean squareOff) {
         if (plan.fillPrice == null || plan.activatedAt == null || plan.lots <= 0
                 || plan.target == null || plan.stop == null || plan.primaryArm == null) {
             return unresolved(planId, "SIM", "missing fill/levels for candle replay");
@@ -90,7 +109,7 @@ public class FuturesCloseService {
         List<IntradayCandle> candles = dayCandleProvider.todayNifty5m();
 
         ReplayResult r = candleReplay.replay(candles, plan.fillPrice, plan.target, plan.stop,
-                dir, plan.activatedAt, qty);
+                dir, plan.activatedAt, qty, squareOff);
 
         if (FuturesCandleReplay.NOT_FILLED.equals(r.closeReason())) {
             // The recorded fill price never traded around the fill time: the position could not
@@ -105,9 +124,15 @@ public class FuturesCloseService {
             return new FuturesCloseResponse(planId, BigDecimal.ZERO, reason, "VOIDED", "Voided (not filled)");
         }
 
-        bookClosed(planId, r.realizedPnl(), r.closeReason());
-        alertService.info(planId, "futures_closed",
-                "Simulated close for plan " + planId + ": " + r.closeReason() + ", P&L ₹" + r.realizedPnl());
+        if (!r.exited()) {
+            // Intraday check: neither level hit yet — the position stays open.
+            log.info("agent5.futures.still_open", kv("planId", planId), kv("planCode", plan.planCode),
+                    kv("stop", r.trail() != null ? r.trail().stop() : plan.stop));
+            return new FuturesCloseResponse(planId, null, null, plan.status.name(), "No exit yet");
+        }
+
+        bookClosedSimulated(planId, r);
+        alertService.info(planId, "futures_closed", closedMessage(plan, r), "fut_closed:" + planId);
         log.info("agent5.futures.closed_sim", kv("planId", planId), kv("exit", r.exitPrice()),
                 kv("realized", r.realizedPnl()), kv("reason", r.closeReason()));
         return new FuturesCloseResponse(planId, r.realizedPnl(), r.closeReason(), "CLOSED", "Closed (simulated)");
@@ -162,6 +187,32 @@ public class FuturesCloseService {
                 """, realized, closeReason, planId);
     }
 
+    /** CLOSED + the final trailing-stop state, in one statement. */
+    private void bookClosedSimulated(UUID planId, ReplayResult r) {
+        jdbc.update("""
+                UPDATE trade_future_ledger
+                SET status = 'CLOSED', realized_pnl = ?, close_reason = ?, closed_at = NOW(),
+                    current_stop_price = COALESCE(?, current_stop_price),
+                    stop_phase = COALESCE(?, stop_phase),
+                    best_close = COALESCE(?, best_close),
+                    updated_at = NOW()
+                WHERE id = ?
+                """, r.realizedPnl(), r.closeReason(),
+                r.trail() != null ? r.trail().stop() : null,
+                r.trail() != null ? r.trail().phase().name() : null,
+                r.trail() != null ? r.trail().bestClose() : null,
+                planId);
+    }
+
+    /** e.g. "Futures plan FUT-20261228-004 (LONG_ROTATION) closed: Target hit at 25347.29 (10:35 candle). Fill 25246.70 → exit 25347.29, P&L ₹6538.35 (simulated)." */
+    private static String closedMessage(PlanRow plan, ReplayResult r) {
+        String when = r.exitCandleStart() == null ? ""
+                : " (" + r.exitCandleStart().atZoneSameInstant(IST).toLocalTime() + " candle)";
+        return "Futures plan " + (plan.planCode != null ? plan.planCode : "?") + " (" + plan.primaryArm + ") closed: "
+                + r.closeReason() + " at " + r.exitPrice() + when + ". Fill " + plan.fillPrice + " → exit "
+                + r.exitPrice() + ", P&L ₹" + r.realizedPnl() + " (simulated).";
+    }
+
     private void bookVoided(UUID planId, String closeReason) {
         jdbc.update("""
                 UPDATE trade_future_ledger
@@ -211,7 +262,7 @@ public class FuturesCloseService {
     private PlanRow readPlan(UUID planId) {
         try {
             return jdbc.queryForObject("""
-                    SELECT t.status, t.primary_arm, t.target_price,
+                    SELECT t.plan_code, t.status, t.primary_arm, t.target_price,
                            COALESCE(t.effective_stop_price, t.stop_price) AS stop_price, t.fill_price,
                            t.activated_at, (t.sizing->>'lots')::int AS lots, t.realized_pnl,
                            t.close_reason, up.account_mode
@@ -227,7 +278,8 @@ public class FuturesCloseService {
                         rs.getObject("lots") != null ? rs.getInt("lots") : 0,
                         rs.getBigDecimal("realized_pnl"),
                         rs.getString("close_reason"),
-                        rs.getString("account_mode")),
+                        rs.getString("account_mode"),
+                        rs.getString("plan_code")),
                     planId);
         } catch (EmptyResultDataAccessException e) {
             return null;
@@ -236,5 +288,5 @@ public class FuturesCloseService {
 
     record PlanRow(FuturePlanStatus status, String primaryArm, BigDecimal target, BigDecimal stop,
                    BigDecimal fillPrice, OffsetDateTime activatedAt, int lots,
-                   BigDecimal realizedPnl, String closeReason, String accountMode) {}
+                   BigDecimal realizedPnl, String closeReason, String accountMode, String planCode) {}
 }

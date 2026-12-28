@@ -235,4 +235,132 @@ class FuturesEntrySchedulerTest {
         assertThat(FuturesEntryScheduler.bandGap(FutureArmType.LONG_ROTATION, asym)).isEqualByComparingTo("40");
         assertThat(FuturesEntryScheduler.bandGap(FutureArmType.SHORT_BREAKDOWN, asym)).isEqualByComparingTo("40");
     }
+
+    /**
+     * 28-Dec-2026 replay through the scheduler with the DEFAULT properties (tolerance 0.10): plan
+     * FUT-20261228-004 (buy the dip at L3 25,213.51, stop L4 25,146.61) confirms on the 09:50 close
+     * 25,208.40 — 5.11 under L3, inside the 6.69 tolerance — and the stop shifts by the same 5.11 to
+     * 25,141.50 so the planned 66.90-pt risk is kept. Closes from the user's NSE feed; see the FSM's
+     * Replay28Dec test for the full day.
+     */
+    @Test
+    void replay28Dec_defaultTolerance_confirmsAt0950_withStopShiftedDown() {
+        Clock at0955 = Clock.fixed(Instant.parse("2026-12-28T04:25:00Z"), ZoneOffset.UTC); // 09:55 IST
+        FuturesEntryScheduler s = new FuturesEntryScheduler(reader, new FuturesEntryStateMachine(),
+                intradayClient, agent5Client, alertService, new FuturesEntryProperties(), at0955,
+                mockNonSimEnv());
+        OffsetDateTime armed = OffsetDateTime.of(2026, 12, 28, 9, 15, 39, 0, IST);
+        FuturesPlanRow plan = new FuturesPlanRow(planId, "FUT-20261228-004", "LONG_ROTATION",
+                new BigDecimal("25213.51"), new BigDecimal("25146.61"), FuturePlanStatus.BREAK_DETECTED, armed,
+                null, null, new BigDecimal("25213.51"), new BigDecimal("25146.61"));
+        when(reader.findWatchable()).thenReturn(List.of(plan));
+        when(intradayClient.fetchNiftyIntradayCandles(5)).thenReturn(List.of(
+                d28(9, 15, "25340", "25345", "25200", "25195.00"),     // touch (placeholder close)
+                d28(9, 20, "25195", "25198", "25182", "25185.00"),     // placeholder
+                d28(9, 25, "25185", "25188", "25176", "25179.25"),
+                d28(9, 30, "25179", "25201", "25176", "25198.10"),
+                d28(9, 35, "25198", "25201", "25178", "25181.55"),
+                d28(9, 40, "25181", "25220", "25178", "25217.20"),     // 1st close back above L3
+                d28(9, 45, "25217", "25220", "25205", "25208.40"),     // 2nd — inside tolerance
+                d28(9, 50, "25208", "25211", "25194", "25197.25")));   // completes at 09:55 — after the confirming candle, irrelevant
+        when(agent5Client.placeGtt(planId)).thenReturn(Agent5FuturesClient.HandoffResult.ok());
+
+        s.runCycleOnce();
+
+        verify(reader).markConfirmed(eq(planId),
+                argThat(p -> p.compareTo(new BigDecimal("25208.40")) == 0),
+                eq(OffsetDateTime.of(2026, 12, 28, 9, 50, 0, 0, IST)),
+                argThat(st -> st.compareTo(new BigDecimal("25141.50")) == 0));
+        verify(agent5Client).placeGtt(planId);
+        verify(alertService).info(eq(planId), eq("futures_entry_confirmed"),
+                argThat((String m) -> m.contains("fill 25208.40") && m.contains("stop 25141.50")),
+                eq("fut_confirmed:" + planId));
+    }
+
+    /**
+     * Rule 1 (missed setup) through the scheduler, with the exact rule that ran live on 28-Dec
+     * (tolerance 0): the L3 reclaim completes at the 10:25 close 25,296.35, beyond the 25,246.96 zone
+     * limit. The plan goes BREAK_DETECTED → ARMED (needs a fresh touch), no order, and one
+     * "futures_entry_missed" email — the next tick re-reports the same miss under the same dedupe key,
+     * so AlertService (ON CONFLICT dedupe_key) does not send it twice.
+     */
+    @Test
+    void replay28Dec_exactRule_reclaimRanAway_missed_backToArmed_emailedOnce() {
+        Clock at1030 = Clock.fixed(Instant.parse("2026-12-28T05:00:00Z"), ZoneOffset.UTC); // 10:30 IST
+        FuturesEntryProperties exact = new FuturesEntryProperties();
+        exact.setCloseToleranceGapFraction(BigDecimal.ZERO);
+        FuturesEntryScheduler s = new FuturesEntryScheduler(reader, new FuturesEntryStateMachine(),
+                intradayClient, agent5Client, alertService, exact, at1030, mockNonSimEnv());
+        when(reader.findWatchable()).thenReturn(List.of(plan004(FuturePlanStatus.BREAK_DETECTED)));
+        when(intradayClient.fetchNiftyIntradayCandles(5)).thenReturn(day28To1025());
+
+        s.runCycleOnce();
+
+        verify(reader).updateStatus(planId, FuturePlanStatus.ARMED);
+        verify(reader, never()).markConfirmed(any(), any(), any(), any());
+        verify(agent5Client, never()).placeGtt(any());
+        String missKey = "fut_missed:" + planId + ":2026-12-28T04:55:00Z";   // 10:25 IST candle end
+        verify(alertService).info(eq(planId), eq("futures_entry_missed"),
+                argThat((String m) -> m.contains("FUT-20261228-004")
+                        && m.contains("10:25 close 25296.35")
+                        && m.contains("limit 25246.96")
+                        && m.contains("No order placed")
+                        && m.contains("fresh touch of 25213.51")),
+                eq(missKey));
+
+        // Next tick: plan is now ARMED, a drift back into the zone with no fresh touch → no entry, no
+        // status write; the miss is re-reported with the SAME key (deduped in the DB → one email).
+        clearInvocations(reader, alertService);
+        when(reader.findWatchable()).thenReturn(List.of(plan004(FuturePlanStatus.ARMED)));
+        List<IntradayCandle> next = new java.util.ArrayList<>(day28To1025());
+        next.add(d28(10, 25, "25296", "25299", "25240", "25244.00"));   // in the zone, low above L3
+        when(intradayClient.fetchNiftyIntradayCandles(5)).thenReturn(next);
+        FuturesEntryScheduler s2 = new FuturesEntryScheduler(reader, new FuturesEntryStateMachine(),
+                intradayClient, agent5Client, alertService, exact,
+                Clock.fixed(Instant.parse("2026-12-28T05:05:00Z"), ZoneOffset.UTC), mockNonSimEnv());
+
+        s2.runCycleOnce();
+
+        verify(reader, never()).updateStatus(any(), any());
+        verify(reader, never()).markConfirmed(any(), any(), any(), any());
+        verify(agent5Client, never()).placeGtt(any());
+        verify(alertService).info(eq(planId), eq("futures_entry_missed"), anyString(), eq(missKey));
+    }
+
+    private FuturesPlanRow plan004(FuturePlanStatus status) {
+        return new FuturesPlanRow(planId, "FUT-20261228-004", "LONG_ROTATION",
+                new BigDecimal("25213.51"), new BigDecimal("25146.61"), status,
+                OffsetDateTime.of(2026, 12, 28, 9, 15, 39, 0, IST),
+                null, null, new BigDecimal("25213.51"), new BigDecimal("25146.61"));
+    }
+
+    /** 28-Dec candles 09:15–10:20 (starts); closes from the user's feed, 09:15/09:20 placeholders. */
+    private static List<IntradayCandle> day28To1025() {
+        return List.of(
+                d28(9, 15, "25340", "25345", "25200", "25195.00"),     // touch (placeholder close)
+                d28(9, 20, "25195", "25198", "25182", "25185.00"),     // placeholder
+                d28(9, 25, "25185", "25188", "25176", "25179.25"),
+                d28(9, 30, "25179", "25201", "25176", "25198.10"),
+                d28(9, 35, "25198", "25201", "25178", "25181.55"),
+                d28(9, 40, "25181", "25220", "25178", "25217.20"),     // 1 above L3
+                d28(9, 45, "25217", "25220", "25205", "25208.40"),     // below → reset (exact rule)
+                d28(9, 50, "25208", "25211", "25194", "25197.25"),
+                d28(9, 55, "25197", "25200", "25176", "25179.60"),
+                d28(10, 0, "25179", "25182", "25173", "25176.00"),
+                d28(10, 5, "25176", "25182", "25173", "25179.60"),
+                d28(10, 10, "25179", "25210", "25176", "25206.75"),    // the whisker, below → 0
+                d28(10, 15, "25206", "25303", "25204", "25299.80"),    // 1, beyond the zone
+                d28(10, 20, "25299", "25302", "25293", "25296.35"));   // 2, beyond the zone → MISSED (ends 10:25)
+    }
+
+    private static IntradayCandle d28(int h, int m, String o, String hi, String lo, String c) {
+        return new IntradayCandle(OffsetDateTime.of(2026, 12, 28, h, m, 0, 0, IST), new BigDecimal(o),
+                new BigDecimal(hi), new BigDecimal(lo), new BigDecimal(c), 0L);
+    }
+
+    private static Environment mockNonSimEnv() {
+        Environment env = mock(Environment.class);
+        when(env.acceptsProfiles(any(Profiles.class))).thenReturn(false);
+        return env;
+    }
 }

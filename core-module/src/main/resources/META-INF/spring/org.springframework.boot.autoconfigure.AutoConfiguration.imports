@@ -4,3 +4,4 @@ com.the3Cgrp.zupptrade.core.web.WebExceptionHandlerAutoConfiguration
 com.the3Cgrp.zupptrade.core.expiry.ExpiryDateAutoConfiguration
 com.the3Cgrp.zupptrade.core.security.IdentityAutoConfiguration
 com.the3Cgrp.zupptrade.core.notify.NotificationAutoConfiguration
+com.the3Cgrp.zupptrade.core.futures.FuturesExitAutoConfiguration

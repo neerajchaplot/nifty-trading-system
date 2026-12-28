@@ -418,7 +418,18 @@ public class FuturesRecommendationService {
                 e.getInstrumentKey(), e.getBias(), e.getConfidenceScore(), e.getConfidenceLabel(),
                 e.getOpenZone(), levels, ohlc, e.getOpenPx(), currentLevel,
                 confidenceGatePassed, minConfidence, e.getCompressionRci(), compressionThreshold, compressed,
-                roundTripCost, e.getPrimaryArm(), e.getNoTradeReason(), arms, e.getCreatedAt());
+                roundTripCost, e.getPrimaryArm(), e.getNoTradeReason(), arms, e.getCreatedAt(),
+                position(e));
+    }
+
+    /** Fill + trailing stop for a filled plan; null until there is a fill. */
+    private static FuturesPositionDto position(FutureTradeLedgerEntity e) {
+        if (e.getFillPrice() == null) return null;
+        BigDecimal initialStop = e.getEffectiveStopPrice() != null ? e.getEffectiveStopPrice() : e.getStopPrice();
+        BigDecimal currentStop = e.getCurrentStopPrice() != null ? e.getCurrentStopPrice() : initialStop;
+        return new FuturesPositionDto(e.getFillPrice(), initialStop, currentStop,
+                e.getStopPhase() != null ? e.getStopPhase() : "INITIAL",
+                e.getBestClose(), e.getStopMovedAt());
     }
 
     private BigDecimal representativeCost(List<FuturesArmCardDto> arms, FutureArmType primary) {

@@ -50,5 +50,7 @@ public record FuturesPlanCardDto(
         FutureArmType primaryArm,
         String noTradeReason,
         List<FuturesArmCardDto> arms,
-        OffsetDateTime createdAt
+        OffsetDateTime createdAt,
+        // The open position once filled (null before): fill and the trailing stop (V131)
+        FuturesPositionDto position
 ) {}

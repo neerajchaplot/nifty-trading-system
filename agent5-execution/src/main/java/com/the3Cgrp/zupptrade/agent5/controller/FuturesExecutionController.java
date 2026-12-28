@@ -32,9 +32,15 @@ public class FuturesExecutionController {
         return ResponseEntity.ok(service.placeGtt(request.planId()));
     }
 
-    /** Called by Agent 3's 15:30 EOD scheduler to book realized P&L for a FILLED plan by its tag. */
+    /**
+     * Called by Agent 3's 15:45 EOD scheduler to book realized P&L for a FILLED plan, and intraday
+     * ({@code onlyIfExited=true}) by its exit watcher as soon as a SIMULATION position hits its
+     * target or stop — then nothing is squared off and LIVE positions are left to the broker GTT.
+     */
     @PostMapping("/close/{planId}")
-    public ResponseEntity<FuturesCloseResponse> close(@PathVariable UUID planId) {
-        return ResponseEntity.ok(closeService.closePlan(planId));
+    public ResponseEntity<FuturesCloseResponse> close(@PathVariable UUID planId,
+                                                      @RequestParam(name = "onlyIfExited", defaultValue = "false")
+                                                      boolean onlyIfExited) {
+        return ResponseEntity.ok(closeService.closePlan(planId, onlyIfExited));
     }
 }

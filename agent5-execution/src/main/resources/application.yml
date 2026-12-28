@@ -74,6 +74,16 @@ zupptrade:
   jwt:
     signing-key: ${JWT_SIGNING_KEY:}
 
+  # ── Futures trailing stop (core FuturesExitEngine) — Agent 3 and Agent 5 MUST match ──
+  # Fractions of the expected profit (|target − fill|), judged on completed 5-min closes:
+  # breakeven at start-fraction, +cap-fraction locked by full-lock-fraction, never moves back.
+  futures:
+    trailing:
+      enabled: ${FUTURES_TRAIL_ENABLED:true}
+      start-fraction: ${FUTURES_TRAIL_START_FRACTION:0.50}
+      full-lock-fraction: ${FUTURES_TRAIL_FULL_LOCK_FRACTION:0.75}
+      cap-fraction: ${FUTURES_TRAIL_CAP_FRACTION:0.50}
+
   # ── Email trade alerts (core-module notify relay; see docs/email-notifications-design.html) ──
   # Delivery is OFF unless ZUPPTRADE_NOTIFY_ENABLED=true. SMTP host/port/user/password come ONLY from
   # the SPRING_MAIL_HOST / SPRING_MAIL_PORT / SPRING_MAIL_USERNAME / SPRING_MAIL_PASSWORD env vars

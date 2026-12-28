@@ -39,6 +39,7 @@ public class NotificationRenderer {
             Map.entry("expiry_settled", "EXIT"),
             Map.entry("futures_closed", "EXIT"),
             Map.entry("futures_invalidated", "FUTURES"),
+            Map.entry("futures_stop_moved", "FUTURES"),
             Map.entry("test_email", "TEST"));
 
     /** Friendlier titles where the humanised event name reads badly. */
@@ -48,6 +49,7 @@ public class NotificationRenderer {
             Map.entry("futures_entry_confirmed", "Futures entry confirmed"),
             Map.entry("futures_gtt_handoff_failed", "Futures handoff failed"),
             Map.entry("futures_eod_unresolved", "Futures EOD close unresolved"),
+            Map.entry("futures_stop_moved", "Futures stop moved"),
             Map.entry("vix_extreme_pause", "VIX extreme — monitoring paused"),
             Map.entry("regime_guard_exit", "Regime guard exit (3:10)"),
             Map.entry("regime_deviation", "Market regime moved since entry"),

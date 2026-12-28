@@ -6,14 +6,17 @@ import { FutureArmType, FuturePlanStatus } from '../../core/models/enums';
  *   - Sell the rise / Buy the dip: price must first reach the level, then close back inside
  *     on 2 five-minute candles.
  *   - Breakout / breakdown: one five-minute close past the level.
- *   - Either way, a close too far past the level is not chased.
+ *   - Either way, a close too far past the level is not chased. Sell the rise / buy the dip:
+ *     that setup is then missed (emailed) and needs a fresh touch of the level.
+ *   - A near-miss counts: a close within a tenth of the band gap short of the level
+ *     (agent3.futures.close-tolerance-gap-fraction, default 0.10).
  */
 export function activationText(armType: FutureArmType | null | undefined, entry: string): string {
   switch (armType) {
     case 'SHORT_ROTATION':
-      return `Activates when price rises to ${entry}, then closes back below it on two 5-min candles.`;
+      return `Activates when price rises to ${entry}, then closes back below it on two 5-min candles (a close just above it still counts). If it falls too far first, it waits for a fresh touch.`;
     case 'LONG_ROTATION':
-      return `Activates when price dips to ${entry}, then closes back above it on two 5-min candles.`;
+      return `Activates when price dips to ${entry}, then closes back above it on two 5-min candles (a close just below it still counts). If it rises too far first, it waits for a fresh touch.`;
     case 'LONG_BREAKOUT':
       return `Activates on a 5-min close above ${entry} (not chased if it closes too far past).`;
     case 'SHORT_BREAKDOWN':

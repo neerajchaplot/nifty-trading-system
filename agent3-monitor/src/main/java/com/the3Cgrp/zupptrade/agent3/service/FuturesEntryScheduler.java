@@ -113,9 +113,16 @@ public class FuturesEntryScheduler {
                 arm, row.entryPrice(), row.stopPrice(), bandGap(arm, row),
                 arm.isRotation() ? props.getRotationRequiredCloses() : props.getBreakoutRequiredCloses(),
                 props.getEntryZoneGapFraction(),
+                props.getCloseToleranceGapFraction(),
                 row.approvedAt(),            // arm time: only candles closing after it can decide
                 cutoffAt, props.getCandleIntervalMinutes(), pastCutoff);
         EntryDecision d = fsm.evaluate(candles, rule);
+
+        // Independent of the state change: a later fresh touch may already be in progress. The FSM
+        // re-reports the day's last miss every tick; the dedupe key makes it one email per miss.
+        if (d.lastMiss() != null) {
+            notifyMissed(row, arm, d.lastMiss());
+        }
 
         if (d.state() == row.status()) {
             return; // no change (still ARMED, or still BREAK_DETECTED)
@@ -151,7 +158,8 @@ public class FuturesEntryScheduler {
                             row.planCode(), handoff.failureReason());
                 }
             }
-            case BREAK_DETECTED, INVALIDATED, EXPIRED -> {
+            // ARMED here = BREAK_DETECTED → ARMED: the setup was missed and needs a fresh touch.
+            case ARMED, BREAK_DETECTED, INVALIDATED, EXPIRED -> {
                 reader.updateStatus(row.id(), d.state());
                 log.info("agent3.futures.transition planCode={} {} -> {} reason={}",
                         row.planCode(), row.status(), d.state(), d.reason());
@@ -162,8 +170,26 @@ public class FuturesEntryScheduler {
                             "fut_invalidated:" + row.id());
                 }
             }
-            default -> { /* ARMED — nothing to do */ }
+            default -> { /* nothing to do */ }
         }
+    }
+
+    /**
+     * Email (INFO) once per missed rotation setup: the required closes completed beyond the entry
+     * zone, so no order was placed and the plan waits for a fresh touch of its level.
+     */
+    private void notifyMissed(FuturesPlanRow row, FutureArmType arm, EntryDecision.Miss miss) {
+        String at = miss.at().atZoneSameInstant(ZoneId.of(props.getZone())).toLocalTime().toString();
+        String setup = arm.isLong() ? "reclaim of " : "rejection of ";
+        alertService.info(row.id(), "futures_entry_missed",
+                "Futures plan " + row.planCode() + " (" + arm + ") missed its entry: the " + setup
+                        + row.entryPrice() + " completed at the " + at + " close " + miss.close()
+                        + ", beyond the entry zone (limit " + miss.zoneLimit() + "), so it was not chased. "
+                        + "No order placed. The plan is watching again and needs a fresh touch of "
+                        + row.entryPrice() + " before it can enter.",
+                "fut_missed:" + row.id() + ":" + miss.at().toInstant());
+        log.info("agent3.futures.missed planCode={} arm={} at={} close={} zoneLimit={}",
+                row.planCode(), arm, miss.at(), miss.close(), miss.zoneLimit());
     }
 
     /** Today's completed 5-min candles — the in-progress candle is dropped. */

@@ -84,6 +84,11 @@ agent3:
     cutoff-time: "14:45"
     # EOD settlement — 15:45 IST (after intraday square-off) books realized P&L for FILLED plans.
     eod-close-cron: "0 45 15 * * MON-FRI"
+    # Exit watcher — 30 s after each 5-min boundary, 09:00–15:59 IST, stopping after exit-watch-end-time.
+    # Trails the stop of FILLED plans and, for SIMULATION plans, books the close as soon as the target
+    # or stop is hit (LIVE plans are closed by the broker GTT).
+    exit-scheduler-cron: "30 */5 9-15 * * MON-FRI"
+    exit-watch-end-time: "15:31"
     candle-interval-minutes: 5
     # Rotation (sell the rise / buy the dip): touch the level, then N closes back inside (spec: 2).
     rotation-required-closes: 2
@@ -92,6 +97,10 @@ agent3:
     # Entry zone = this fraction of the band gap (H4−H3 / L3−L4) past the planned entry. A close
     # further out is too late: no chase, keep watching for a close back inside the zone.
     entry-zone-gap-fraction: 0.5
+    # Close tolerance = this fraction of the band gap. Upside arms (buy the dip / breakout) count a
+    # close above level − tolerance; downside arms (sell the rise / breakdown) below level + tolerance.
+    # 0 = exact. Override on the VM without a rebuild: FUTURES_CLOSE_TOLERANCE_FRACTION=0.05
+    close-tolerance-gap-fraction: ${FUTURES_CLOSE_TOLERANCE_FRACTION:0.10}
 
   monitoring:
     # Timezone the cron expressions are interpreted in — MUST be IST, because the container
@@ -136,6 +145,16 @@ agent3:
 zupptrade:
   jwt:
     signing-key: ${JWT_SIGNING_KEY:}
+
+  # ── Futures trailing stop (core FuturesExitEngine) — Agent 3 and Agent 5 MUST match ──
+  # Fractions of the expected profit (|target − fill|), judged on completed 5-min closes:
+  # breakeven at start-fraction, +cap-fraction locked by full-lock-fraction, never moves back.
+  futures:
+    trailing:
+      enabled: ${FUTURES_TRAIL_ENABLED:true}
+      start-fraction: ${FUTURES_TRAIL_START_FRACTION:0.50}
+      full-lock-fraction: ${FUTURES_TRAIL_FULL_LOCK_FRACTION:0.75}
+      cap-fraction: ${FUTURES_TRAIL_CAP_FRACTION:0.50}
 
   # ── Email trade alerts (core-module notify relay; see docs/email-notifications-design.html) ──
   # Delivery is OFF unless ZUPPTRADE_NOTIFY_ENABLED=true. SMTP host/port/user/password come ONLY from

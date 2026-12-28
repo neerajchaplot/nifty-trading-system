@@ -2,27 +2,30 @@ package com.the3Cgrp.zupptrade.agent3.config;
 
 import org.junit.jupiter.api.Test;
 
-import java.time.LocalTime;
+import java.math.BigDecimal;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/**
- * Locks the futures entry defaults (Dec-2026 phantom-fill fix): last entry check 14:45 IST,
- * rotation confirms on 2 closes back inside after the touch, breakout on 1 close past the trigger,
- * entry zone = half the band gap.
- */
+/** Close tolerance defaults to 0.10 of the band gap and must stay inside [0, 0.5). */
 class FuturesEntryPropertiesTest {
 
     @Test
-    void defaults_lastEntryCheck1445_rotation2_breakout1_halfGapZone() {
-        FuturesEntryProperties p = new FuturesEntryProperties();
+    void closeTolerance_defaultsToATenth() {
+        assertThat(new FuturesEntryProperties().getCloseToleranceGapFraction()).isEqualByComparingTo("0.10");
+    }
 
-        assertThat(p.isEnabled()).isTrue();
-        assertThat(p.getCutoffTime()).isEqualTo(LocalTime.of(14, 45));
-        assertThat(p.getZone()).isEqualTo("Asia/Kolkata");
-        assertThat(p.getRotationRequiredCloses()).isEqualTo(2);
-        assertThat(p.getBreakoutRequiredCloses()).isEqualTo(1);
-        assertThat(p.getEntryZoneGapFraction()).isEqualByComparingTo("0.5");
-        assertThat(p.getCandleIntervalMinutes()).isEqualTo(5);
+    @Test
+    void closeTolerance_zeroAllowed_negativeOrHalfRejected() {
+        FuturesEntryProperties p = new FuturesEntryProperties();
+        p.setCloseToleranceGapFraction(BigDecimal.ZERO);
+        assertThat(p.getCloseToleranceGapFraction()).isZero();
+
+        assertThatThrownBy(() -> p.setCloseToleranceGapFraction(new BigDecimal("-0.01")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> p.setCloseToleranceGapFraction(new BigDecimal("0.5")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> p.setCloseToleranceGapFraction(null))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }

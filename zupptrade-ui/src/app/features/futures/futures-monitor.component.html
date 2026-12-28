@@ -25,7 +25,11 @@
 
         <div class="fm-levels">
           <div><span>Entry</span><b>{{ fmt(arm.entry) }}</b></div>
-          <div><span>Stop loss</span><b class="neg">{{ fmt(arm.stop) }}</b></div>
+          <div>
+            <span>Stop loss</span>
+            <b class="neg">{{ fmt(stopLevel(plan, arm)) }}</b>
+            <s class="fm-was" *ngIf="originalStop(plan) as was">{{ fmt(was) }}</s>
+          </div>
           <div><span>Target</span><b class="pos">{{ fmt(arm.target) }}</b></div>
           <div><span>Lots</span><b>{{ arm.lots }}</b></div>
         </div>
@@ -42,7 +46,7 @@
 
         <!-- Active: order is placed / running -->
         <div class="fm-live" *ngIf="isActive(plan.status)">
-          <span class="dot dot-live"></span>Order placed — running with a hard stop.
+          <span class="dot dot-live"></span>{{ trailText(plan, arm) }}
         </div>
 
         <div class="fm-foot">

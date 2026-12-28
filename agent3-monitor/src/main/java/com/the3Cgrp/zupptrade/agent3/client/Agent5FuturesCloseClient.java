@@ -42,6 +42,29 @@ public class Agent5FuturesCloseClient {
         }
     }
 
+    /**
+     * Intraday: asks Agent 5 to book a SIMULATION position whose target or stop has been hit. Agent 5
+     * replays the same candles with the same rule, so it books exactly the exit Agent 3 saw; it never
+     * squares off and leaves LIVE positions to the broker.
+     *
+     * @return the resulting plan status (CLOSED / VOIDED / FILLED …), or empty if the call failed —
+     *         the next 5-min check simply retries.
+     */
+    public Optional<String> closeIfExited(UUID planId) {
+        try {
+            CloseResult res = agent5RestClient.post()
+                    .uri("/api/v1/agent5/futures/close/{planId}?onlyIfExited=true", planId)
+                    .retrieve()
+                    .body(CloseResult.class);
+            String status = res != null ? res.status() : null;
+            log.info("agent3.futures.intraday_close.result planId={} status={}", planId, status);
+            return Optional.ofNullable(status);
+        } catch (Exception e) {
+            log.warn("agent3.futures.intraday_close.failed planId={} error={}", planId, e.getMessage());
+            return Optional.empty();
+        }
+    }
+
     @JsonIgnoreProperties(ignoreUnknown = true)
     private record CloseResult(String status) {}
 }
