@@ -160,7 +160,12 @@ public class FuturesEntryScheduler {
             }
             // ARMED here = BREAK_DETECTED → ARMED: the setup was missed and needs a fresh touch.
             case ARMED, BREAK_DETECTED, INVALIDATED, EXPIRED -> {
-                reader.updateStatus(row.id(), d.state());
+                if (d.state() == com.the3Cgrp.zupptrade.shared.enums.FuturePlanStatus.INVALIDATED
+                        || d.state() == com.the3Cgrp.zupptrade.shared.enums.FuturePlanStatus.EXPIRED) {
+                    reader.markEnded(row.id(), d.state(), d.reason());   // the monitor shows why it ended
+                } else {
+                    reader.updateStatus(row.id(), d.state());
+                }
                 log.info("agent3.futures.transition planCode={} {} -> {} reason={}",
                         row.planCode(), row.status(), d.state(), d.reason());
                 if (d.state() == com.the3Cgrp.zupptrade.shared.enums.FuturePlanStatus.INVALIDATED) {

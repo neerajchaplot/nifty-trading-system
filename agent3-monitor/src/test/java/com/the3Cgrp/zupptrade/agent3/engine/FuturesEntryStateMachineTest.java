@@ -150,13 +150,51 @@ class FuturesEntryStateMachineTest {
             assertConfirmedAt(fsm.evaluate(candles, sellTheRise(ARMED_0931)), "25560", at(9, 55));
         }
 
+        /** 30-Dec-2026: reaching the stop while WAITING never cancels a rotation plan — it resets. */
         @Test
-        void reachesStopBeforeConfirming_invalidates() {
+        void reachesStopBeforeConfirming_resets_andKeepsWaiting() {
             List<IntradayCandle> candles = List.of(
                     c(9, 35, "25560", "25592", "25555", "25571"),   // touch, below → 1
-                    c(9, 40, "25571", "25650", "25566", "25600"));  // high ≥ H4 stop → INVALIDATED
-            assertThat(fsm.evaluate(candles, sellTheRise(ARMED_0931)).state())
-                    .isEqualTo(FuturePlanStatus.INVALIDATED);
+                    c(9, 40, "25571", "25650", "25566", "25600"));  // high ≥ H4 stop → reset, not cancelled
+            EntryDecision d = fsm.evaluate(candles, sellTheRise(ARMED_0931));
+
+            assertThat(d.state()).isEqualTo(FuturePlanStatus.ARMED);
+            assertThat(d.fire()).isFalse();
+            assertThat(d.reason()).isEqualTo("Went through the stop level 25643.48 before a rejection of "
+                    + "25584.74; waiting for a fresh touch of 25584.74");
+        }
+
+        /** The plan-008 shape: runs through H4, fails, falls back through H3 with 2 closes below → sells. */
+        @Test
+        void failedBreakout_fallsBackThroughH3_twoClosesBelow_enters() {
+            List<IntradayCandle> candles = List.of(
+                    c(9, 35, "25560", "25592", "25555", "25571"),   // touch, below → 1
+                    c(9, 40, "25571", "25650", "25566", "25600"),   // reaches H4 → reset
+                    c(9, 45, "25600", "25660", "25610", "25630"),   // still at the stop → reset again
+                    c(9, 50, "25630", "25632", "25578", "25580"),   // fresh touch of H3, closes below → 1
+                    c(9, 55, "25580", "25590", "25560", "25570"));  // below, inside zone → 2 → enter
+            assertConfirmedAt(fsm.evaluate(candles, sellTheRise(ARMED_0931)), "25570", at(10, 0));
+        }
+
+        /** Coming back down below H3 without the two closes yet: level touched, still waiting. */
+        @Test
+        void afterTheStop_backBelowH3Once_isLevelTouched() {
+            List<IntradayCandle> candles = List.of(
+                    c(9, 35, "25560", "25592", "25555", "25571"),
+                    c(9, 40, "25571", "25650", "25566", "25600"),   // reaches H4 → reset
+                    c(9, 45, "25600", "25602", "25575", "25580"));  // touches H3, closes below → 1 of 2
+            EntryDecision d = fsm.evaluate(candles, sellTheRise(ARMED_0931));
+            assertThat(d.state()).isEqualTo(FuturePlanStatus.BREAK_DETECTED);
+            assertThat(d.reason()).contains("1 of 2");
+        }
+
+        @Test
+        void throughTheStopUntilTheCutoff_expires() {
+            List<IntradayCandle> candles = List.of(
+                    c(9, 35, "25560", "25592", "25555", "25571"),
+                    c(9, 40, "25571", "25650", "25566", "25600"));
+            EntryRule pastCutoff = rule(FutureArmType.SHORT_ROTATION, H3, H4, 2, ARMED_0931, true);
+            assertThat(fsm.evaluate(candles, pastCutoff).state()).isEqualTo(FuturePlanStatus.EXPIRED);
         }
 
         /** Rule 1 (28-Dec-2026): a setup completing beyond the zone is MISSED — back to ARMED, needs a fresh touch. */
@@ -290,6 +328,17 @@ class FuturesEntryStateMachineTest {
             assertThat(d.fire()).isFalse();
             assertThat(d.lastMiss().close()).isEqualByComparingTo("25525");
             assertThat(d.lastMiss().zoneLimit()).isEqualByComparingTo("25496.63");
+        }
+
+        /** Mirror of the 30-Dec rule: dips through L4 first, then reclaims L3 with 2 closes → buys. */
+        @Test
+        void throughL4ThenReclaimsL3_enters_notCancelled() {
+            List<IntradayCandle> candles = List.of(
+                    c(9, 35, "25475", "25480", "25460", "25472"),   // touch, above → 1
+                    c(9, 40, "25472", "25474", "25400", "25420"),   // low ≤ L4 stop → reset
+                    c(9, 45, "25420", "25475", "25440", "25470"),   // fresh touch of L3, closes above → 1
+                    c(9, 50, "25470", "25486", "25465", "25480"));  // above, inside zone → 2 → enter
+            assertConfirmedAt(fsm.evaluate(candles, buyTheDip()), "25480", at(9, 55));
         }
 
         /** 23-Dec phantom long: market above L3 all morning (never dips to it) → must not fire. */

@@ -108,7 +108,7 @@ export class FuturesComponent {
     return arm.status !== 'BLOCKED' && !this.isMissed(arm) && this.card?.status === 'PRIMED';
   }
 
-  /** True when the live level has left this arm's stop→target band — its entry won't come. */
+  /** True once the live level is past this arm's target — the move already ran without it. */
   isMissed(arm: FuturesArmCard): boolean {
     return arm.reachability === 'MISSED';
   }

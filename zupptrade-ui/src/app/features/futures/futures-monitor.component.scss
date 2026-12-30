@@ -51,6 +51,12 @@
 }
 
 /* Failed = entry handoff could not place the order (kept visible, not hidden) */
+.fm-ended {
+  background: #f1f5f9;
+  border-color: #e2e8f0;
+  opacity: 0.7;
+}
+
 .fm-failed {
   background: #fef2f2;
   border-color: #fecaca;
@@ -91,7 +97,7 @@
   .fm-was { font-size: 11px; color: #94a3b8; font-weight: 600; }
 }
 
-.fm-activation, .fm-live, .fm-failed-msg {
+.fm-activation, .fm-live, .fm-failed-msg, .fm-ended-msg {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -104,9 +110,11 @@
   }
   .dot-live { background: #16a34a; box-shadow: 0 0 0 3px #dcfce7; }
   .dot-failed { background: #dc2626; box-shadow: 0 0 0 3px #fee2e2; }
+  .dot-ended { background: #94a3b8; box-shadow: none; animation: none; }
 }
 .fm-live { color: #15803d; }
 .fm-failed-msg { color: #b91c1c; font-weight: 600; }
+.fm-ended-msg { color: #475569; }
 
 .fm-foot {
   display: flex;

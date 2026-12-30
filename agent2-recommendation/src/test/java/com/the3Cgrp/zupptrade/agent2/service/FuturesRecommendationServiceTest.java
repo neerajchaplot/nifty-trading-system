@@ -172,6 +172,30 @@ class FuturesRecommendationServiceTest {
         assertThat(plan.getStatus()).isEqualTo(FuturePlanStatus.PRIMED); // unchanged — not armed
     }
 
+    /** Ended plans stay on the monitor with their reason (30-Dec-2026), instead of disappearing. */
+    @Test
+    void listActive_includesEndedPlans_withTheirReason() {
+        FutureTradeLedgerEntity cancelled = primedPlanWithArms();
+        cancelled.setStatus(FuturePlanStatus.INVALIDATED);
+        cancelled.setPrimaryArm(FutureArmType.LONG_ROTATION);
+        cancelled.setCloseReason("Closed back inside 24401.00 after breaking out");
+        when(ledgerRepo.findByTradeDateAndStatusInOrderByCreatedAtDesc(any(), any()))
+                .thenReturn(List.of(cancelled));
+
+        List<FuturesPlanCardDto> cards = service.listActive();
+
+        assertThat(cards).singleElement().satisfies(c -> {
+            assertThat(c.status()).isEqualTo(FuturePlanStatus.INVALIDATED);
+            assertThat(c.closeReason()).isEqualTo("Closed back inside 24401.00 after breaking out");
+        });
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<List<FuturePlanStatus>> statuses =
+                org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(ledgerRepo).findByTradeDateAndStatusInOrderByCreatedAtDesc(any(), statuses.capture());
+        assertThat(statuses.getValue()).contains(FuturePlanStatus.INVALIDATED, FuturePlanStatus.EXPIRED,
+                FuturePlanStatus.CLOSED);
+    }
+
     @Test
     void recommend_killSwitchTripped_marksNoTrade() {
         when(ledgerRepo.countByUserProfileIdAndTradeDateAndStatusIn(eq(profileId), any(), any()))

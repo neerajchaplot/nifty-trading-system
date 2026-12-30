@@ -105,7 +105,7 @@
           </button>
           <span class="blocked-reason" *ngIf="arm.status === 'BLOCKED'">{{ arm.blockedReason }}</span>
           <span class="blocked-reason" *ngIf="isMissed(arm) && arm.status !== 'BLOCKED'">
-            Price has moved past this setup — entry no longer reachable.
+            Price has already gone past this trade's target — the move happened without it.
           </span>
         </div>
       </div>

@@ -21,7 +21,11 @@ import java.util.List;
  *   confirm : N consecutive closes back inside after the touch (close &lt; H3 | close &gt; L3)
  *             — the touching candle's own close can be the first. A close back beyond the level
  *             resets the count (that candle is itself a fresh touch, so the touch never goes stale).
- *   invalid : the stop (H4 | L4) is reached before confirming → the fade failed
+ *   stop    : the stop (H4 | L4) is reached before confirming → NOT a cancellation (30-Dec-2026,
+ *             owner decision): nothing is at risk while waiting, so the setup just resets and needs
+ *             a FRESH touch on a later candle. E.g. a failed breakout that falls back through H3
+ *             with 2 closes below it is still sold. A rotation plan ends only by entering, at the
+ *             cutoff (EXPIRED), or by the user's reject.
  *   missed  : the N-th close lands beyond the entry zone → the move ran away without the plan. The
  *             setup is dropped (back to ARMED) and needs a FRESH touch on a later candle; a drift
  *             back into the zone hours later is not the reclaim (28-Dec-2026: 004 entered at 12:15
@@ -56,7 +60,7 @@ import java.util.List;
  *       past the cutoff with no entry → EXPIRED.</li>
  * </ul>
  *
- * States returned: CONFIRMED (fire) | INVALIDATED | EXPIRED | BREAK_DETECTED | ARMED.
+ * States returned: CONFIRMED (fire) | INVALIDATED (breakout arms only) | EXPIRED | BREAK_DETECTED | ARMED.
  * Only completed candles should be passed in (the caller drops the in-progress one).
  */
 @Component
@@ -106,6 +110,7 @@ public class FuturesEntryStateMachine {
         boolean touched = false;
         int count = 0;
         EntryDecision.Miss lastMiss = null;
+        OffsetDateTime lastStopReach = null;   // end of the last post-arm candle that reached the stop
         for (IntradayCandle c : candles) {
             OffsetDateTime end = end(c, r);
             if (afterCutoff(end, r)) break;
@@ -116,10 +121,12 @@ public class FuturesEntryStateMachine {
                 touched = true;                               // this candle's close may count as #1
             }
             if (r.stop() != null && reaches(c, r.stop(), fadeFromAbove)) {
-                if (preArm) { touched = false; count = 0; continue; }   // destroyed before arming: reset
-                return EntryDecision.of(FuturePlanStatus.INVALIDATED,
-                        "Reached the stop " + plain(r.stop()) + " before confirming the "
-                                + (fadeFromAbove ? "rejection of " : "reclaim of ") + plain(level), lastMiss);
+                // Went through the stop level before an entry: the setup resets (never cancels) and a
+                // later candle must touch the level afresh. Pre-arm, it is context only.
+                if (!preArm) lastStopReach = end;
+                touched = false;
+                count = 0;
+                continue;
             }
             if (backInside(c.close(), level, fadeFromAbove, tol)) {
                 count++;
@@ -146,10 +153,19 @@ public class FuturesEntryStateMachine {
             return EntryDecision.of(FuturePlanStatus.EXPIRED, "No confirmed entry before cutoff", lastMiss);
         }
         if (!touched) {
-            String waiting = lastMiss == null
-                    ? "Waiting for price to touch " + plain(level)
-                    : "Missed: setup completed at close " + plain(lastMiss.close()) + ", beyond the entry zone (limit "
-                            + plain(lastMiss.zoneLimit()) + "); waiting for a fresh touch of " + plain(level);
+            boolean stopIsLatest = lastStopReach != null
+                    && (lastMiss == null || lastStopReach.isAfter(lastMiss.at()));
+            String waiting;
+            if (stopIsLatest) {
+                waiting = "Went through the stop level " + plain(r.stop()) + " before a "
+                        + (fadeFromAbove ? "rejection of " : "reclaim of ") + plain(level)
+                        + "; waiting for a fresh touch of " + plain(level);
+            } else if (lastMiss != null) {
+                waiting = "Missed: setup completed at close " + plain(lastMiss.close()) + ", beyond the entry zone (limit "
+                        + plain(lastMiss.zoneLimit()) + "); waiting for a fresh touch of " + plain(level);
+            } else {
+                waiting = "Waiting for price to touch " + plain(level);
+            }
             return EntryDecision.of(FuturePlanStatus.ARMED, waiting, lastMiss);
         }
         return EntryDecision.of(FuturePlanStatus.BREAK_DETECTED,

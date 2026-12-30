@@ -1,7 +1,7 @@
 <div class="fm-panel">
   <div class="fm-head">
     <h2>Armed futures</h2>
-    <p class="sub">Accepted trades waiting for their entry, and live ones</p>
+    <p class="sub">Accepted trades waiting for their entry, live ones, and today's finished ones</p>
   </div>
 
   <!-- Empty -->
@@ -39,8 +39,13 @@
           <span class="dot dot-failed"></span>Order could not be placed — see Critical alerts.
         </div>
 
+        <!-- Ended today: cancelled / expired / closed, with the reason -->
+        <div class="fm-ended-msg" *ngIf="isEnded(plan)">
+          <span class="dot dot-ended"></span>{{ endedText(plan) }}
+        </div>
+
         <!-- Dormant: show what makes it go live -->
-        <div class="fm-activation" *ngIf="!isActive(plan.status) && !isFailed(plan)">
+        <div class="fm-activation" *ngIf="!isActive(plan.status) && !isFailed(plan) && !isEnded(plan)">
           <span class="dot"></span>{{ activationText(plan) }}
         </div>
 

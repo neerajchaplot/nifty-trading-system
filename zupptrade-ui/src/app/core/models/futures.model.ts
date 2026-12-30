@@ -107,4 +107,6 @@ export interface FuturesPlanCard {
   arms: FuturesArmCard[];
   createdAt: string;
   position?: FuturesPosition | null;   // set once the plan is filled
+  closeReason?: string | null;         // why it ended: INVALIDATED / EXPIRED / CLOSED
+  realizedPnl?: number | null;         // booked P&L once CLOSED
 }

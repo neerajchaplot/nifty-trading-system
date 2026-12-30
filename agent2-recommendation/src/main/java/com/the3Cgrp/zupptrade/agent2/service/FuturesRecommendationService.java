@@ -225,7 +225,7 @@ public class FuturesRecommendationService {
         // Hard discipline: refuse to arm a trade whose entry the market has already left behind.
         if (chosen.reachability() == ArmReachability.MISSED) {
             throw new IllegalStateException("Cannot arm a missed trade: entry " + chosen.entry()
-                    + " is no longer reachable at the current level " + currentLevel + ".");
+                    + ": the current level " + currentLevel + " is already past its target " + chosen.target() + ".");
         }
 
         plan.setPrimaryArm(chosenType);
@@ -259,8 +259,9 @@ public class FuturesRecommendationService {
 
     /**
      * Accepted futures plans for today — dormant (ARMED/BREAK_DETECTED), active (CONFIRMED/FILLED),
-     * and failed (EXECUTION_FAILED). Failed plans are kept in the list so a plan whose entry handoff
-     * failed stays visible on the monitor (rendered as "Failed") instead of silently disappearing.
+     * failed (EXECUTION_FAILED), and the ones that have ended: cancelled (INVALIDATED), expired at the
+     * cutoff (EXPIRED) and closed (CLOSED, now booked intraday by the exit watcher). Every accepted plan
+     * stays visible for the day with its reason instead of silently disappearing.
      */
     @Transactional(readOnly = true)
     public List<FuturesPlanCardDto> listActive() {
@@ -268,7 +269,8 @@ public class FuturesRecommendationService {
         List<FuturePlanStatus> statuses = List.of(
                 FuturePlanStatus.ARMED, FuturePlanStatus.BREAK_DETECTED,
                 FuturePlanStatus.CONFIRMED, FuturePlanStatus.FILLED,
-                FuturePlanStatus.EXECUTION_FAILED);
+                FuturePlanStatus.EXECUTION_FAILED,
+                FuturePlanStatus.INVALIDATED, FuturePlanStatus.EXPIRED, FuturePlanStatus.CLOSED);
         BigDecimal currentLevel = currentNiftyLevel();
         return ledgerRepository.findByTradeDateAndStatusInOrderByCreatedAtDesc(today, statuses).stream()
                 .map(e -> toCard(e, gatePassed(e), annotateReachability(readArms(e), currentLevel), currentLevel))
@@ -419,7 +421,7 @@ public class FuturesRecommendationService {
                 e.getOpenZone(), levels, ohlc, e.getOpenPx(), currentLevel,
                 confidenceGatePassed, minConfidence, e.getCompressionRci(), compressionThreshold, compressed,
                 roundTripCost, e.getPrimaryArm(), e.getNoTradeReason(), arms, e.getCreatedAt(),
-                position(e));
+                position(e), e.getCloseReason(), e.getRealizedPnl());
     }
 
     /** Fill + trailing stop for a filled plan; null until there is a fill. */

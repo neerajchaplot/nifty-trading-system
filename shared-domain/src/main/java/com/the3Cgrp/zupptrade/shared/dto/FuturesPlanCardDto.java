@@ -52,5 +52,8 @@ public record FuturesPlanCardDto(
         List<FuturesArmCardDto> arms,
         OffsetDateTime createdAt,
         // The open position once filled (null before): fill and the trailing stop (V131)
-        FuturesPositionDto position
+        FuturesPositionDto position,
+        // Why the plan ended (INVALIDATED / EXPIRED / CLOSED), and the booked P&L once CLOSED
+        String closeReason,
+        BigDecimal realizedPnl
 ) {}

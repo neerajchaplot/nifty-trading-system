@@ -17,7 +17,7 @@ public interface FutureTradeLedgerRepository extends JpaRepository<FutureTradeLe
     long countByUserProfileIdAndTradeDateAndStatusIn(
             UUID userProfileId, LocalDate tradeDate, List<FuturePlanStatus> statuses);
 
-    /** Screen 2: accepted (dormant + active) plans for a day, newest first. */
+    /** Screen 2: accepted plans for a day (dormant, active, failed and ended), newest first. */
     List<FutureTradeLedgerEntity> findByTradeDateAndStatusInOrderByCreatedAtDesc(
             LocalDate tradeDate, List<FuturePlanStatus> statuses);
 }

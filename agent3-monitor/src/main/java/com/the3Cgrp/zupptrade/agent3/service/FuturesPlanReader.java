@@ -126,6 +126,19 @@ public class FuturesPlanReader {
     }
 
     /**
+     * A plan that ended without entering (INVALIDATED / EXPIRED): records the status AND why, in
+     * {@code close_reason} (capped at the column's 100 chars), so the monitor can keep showing it
+     * with its reason instead of it silently disappearing. Guarded to the waiting states.
+     */
+    public void markEnded(UUID id, FuturePlanStatus status, String reason) {
+        jdbc.update("""
+                UPDATE trade_future_ledger
+                SET status = ?, close_reason = LEFT(?, 100), updated_at = NOW()
+                WHERE id = ? AND status IN ('ARMED', 'BREAK_DETECTED')
+                """, status.name(), reason, id);
+    }
+
+    /**
      * Entry trigger fired — advance ARMED/BREAK_DETECTED → CONFIRMED BEFORE the Agent 5 handoff, and
      * record what actually confirmed it:
      * <ul>

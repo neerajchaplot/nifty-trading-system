@@ -8,8 +8,8 @@ import java.math.BigDecimal;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Reachability is a direction-agnostic band test: REACHABLE while the live level sits inside the
- * arm's stop↔target band (inclusive), MISSED once it leaves the band, null when the level is unknown.
+ * Reachability (30-Dec-2026): MISSED only once the live level is past the arm's TARGET; everything
+ * else — inside the band, before the entry, beyond the stop — is still REACHABLE. Null when unknown.
  */
 class ArmReachabilityCalculatorTest {
 
@@ -29,9 +29,28 @@ class ArmReachabilityCalculatorTest {
         assertThat(calc.evaluate(new BigDecimal("24400"), STOP, TARGET)).isEqualTo(ArmReachability.MISSED);
     }
 
+    /** Beyond the stop is no longer "missed": a rotation plan keeps waiting for a fresh touch. */
     @Test
-    void belowStop_isMissed() {
-        assertThat(calc.evaluate(new BigDecimal("24200"), STOP, TARGET)).isEqualTo(ArmReachability.MISSED);
+    void belowStop_isStillReachable() {
+        assertThat(calc.evaluate(new BigDecimal("24200"), STOP, TARGET)).isEqualTo(ArmReachability.REACHABLE);
+    }
+
+    /** The range-day bug: breakout long (stop H3, target H5) with Nifty still below H3 is waiting, not missed. */
+    @Test
+    void breakoutLong_priceStillBelowH3_isReachable() {
+        BigDecimal h3 = new BigDecimal("25353.82");
+        BigDecimal h5 = new BigDecimal("25600.00");
+        assertThat(calc.evaluate(new BigDecimal("25250"), h3, h5)).isEqualTo(ArmReachability.REACHABLE);
+        assertThat(calc.evaluate(new BigDecimal("25650"), h3, h5)).isEqualTo(ArmReachability.MISSED);
+    }
+
+    /** Breakdown short (stop L3 above, target L5 below) with Nifty still above L3: reachable. */
+    @Test
+    void breakdownShort_priceStillAboveL3_isReachable() {
+        BigDecimal l3 = new BigDecimal("25150.00");
+        BigDecimal l5 = new BigDecimal("24900.00");
+        assertThat(calc.evaluate(new BigDecimal("25250"), l3, l5)).isEqualTo(ArmReachability.REACHABLE);
+        assertThat(calc.evaluate(new BigDecimal("24880"), l3, l5)).isEqualTo(ArmReachability.MISSED);
     }
 
     @Test
@@ -41,14 +60,16 @@ class ArmReachabilityCalculatorTest {
     }
 
     @Test
-    void directionAgnostic_shortArm_stopAboveTarget() {
-        // Short-rotation shape: stop above (24396.68), target below (24277.40). Same band, same verdict.
+    void shortArm_stopAboveTarget_missedOnlyBelowTheTarget() {
+        // Short-rotation shape: stop above (24396.68), target below (24277.40).
         BigDecimal shortStop = new BigDecimal("24396.68");
         BigDecimal shortTarget = new BigDecimal("24277.40");
         assertThat(calc.evaluate(new BigDecimal("24300"), shortStop, shortTarget))
                 .isEqualTo(ArmReachability.REACHABLE);
         assertThat(calc.evaluate(new BigDecimal("24450"), shortStop, shortTarget))
-                .isEqualTo(ArmReachability.MISSED);
+                .isEqualTo(ArmReachability.REACHABLE);                      // above the stop: still waiting
+        assertThat(calc.evaluate(new BigDecimal("24250"), shortStop, shortTarget))
+                .isEqualTo(ArmReachability.MISSED);                         // past the target
     }
 
     @Test

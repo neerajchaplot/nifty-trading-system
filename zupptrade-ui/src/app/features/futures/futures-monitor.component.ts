@@ -11,7 +11,8 @@ import { activationText as entryRuleText, waitingStatusLabel } from './futures-e
 /**
  * Screen 2 — accepted futures plans. Dormant plans (ARMED / BREAK_DETECTED) render greyed
  * with their activation condition; once Agent 5 places the GTT (CONFIRMED / FILLED) the card
- * flips to active styling. Polls the backend on the trades interval.
+ * flips to active styling. Plans that ended today (cancelled, expired, closed) stay listed at the
+ * bottom, greyed, with the reason — nothing silently disappears. Polls on the trades interval.
  */
 @Component({
   selector: 'app-futures-monitor',
@@ -35,7 +36,8 @@ export class FuturesMonitorComponent implements OnInit, OnDestroy {
         takeUntil(this.destroy$),
       )
       .subscribe(plans => {
-        this.plans = plans;
+        // Live and waiting plans first, then the ones that ended (each group keeps the server's newest-first order).
+        this.plans = [...plans.filter(p => !this.isEnded(p)), ...plans.filter(p => this.isEnded(p))];
         this.loaded = true;
       });
   }
@@ -61,7 +63,29 @@ export class FuturesMonitorComponent implements OnInit, OnDestroy {
     return plan.status === 'EXECUTION_FAILED';
   }
 
+  /** Finished for the day without a live position: cancelled, expired at the cutoff, or closed. */
+  isEnded(plan: FuturesPlanCard): boolean {
+    return plan.status === 'INVALIDATED' || plan.status === 'EXPIRED' || plan.status === 'CLOSED';
+  }
+
+  /** The line under an ended plan: why it ended (and the P&L once closed). */
+  endedText(plan: FuturesPlanCard): string {
+    switch (plan.status) {
+      case 'INVALIDATED':
+        return `Cancelled — ${plan.closeReason ?? 'the breakout failed'}. No order was placed.`;
+      case 'EXPIRED':
+        return `Expired — ${plan.closeReason ?? 'no confirmed entry before the cutoff'}. No order was placed.`;
+      case 'CLOSED': {
+        const pnl = plan.realizedPnl == null ? '' : ` P&L ${plan.realizedPnl < 0 ? '−' : '+'}${this.rupees(Math.abs(plan.realizedPnl))}.`;
+        return `Closed — ${plan.closeReason ?? 'position closed'}.${pnl}`;
+      }
+      default:
+        return '';
+    }
+  }
+
   cardClass(plan: FuturesPlanCard): string {
+    if (this.isEnded(plan)) return 'fm-card fm-ended';
     if (this.isFailed(plan)) return 'fm-card fm-failed';
     return this.isActive(plan.status) ? 'fm-card fm-active' : 'fm-card fm-dormant';
   }
@@ -73,6 +97,9 @@ export class FuturesMonitorComponent implements OnInit, OnDestroy {
       case 'CONFIRMED': return 'Active';
       case 'FILLED': return 'Active';
       case 'EXECUTION_FAILED': return 'Failed';
+      case 'INVALIDATED': return 'Cancelled';
+      case 'EXPIRED': return 'Expired';
+      case 'CLOSED': return 'Closed';
       default: return plan.status;
     }
   }

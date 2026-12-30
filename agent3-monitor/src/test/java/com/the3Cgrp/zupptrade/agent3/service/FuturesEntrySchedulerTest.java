@@ -140,6 +140,42 @@ class FuturesEntrySchedulerTest {
         assertThat(msg.getValue()).contains("Agent 5 rejected the handoff (HTTP 500)");
     }
 
+    /** 30-Dec-2026: a rotation plan that runs through its stop while waiting goes back to ARMED — no cancel, no email. */
+    @Test
+    void rotationThroughTheStopWhileWaiting_backToArmed_notInvalidated() {
+        FuturesPlanRow sellTheRise = new FuturesPlanRow(planId, "FUT-20260803-002", "SHORT_ROTATION",
+                new BigDecimal("24240.00"), new BigDecimal("24290.00"), FuturePlanStatus.BREAK_DETECTED, at(9, 0),
+                new BigDecimal("24240.00"), new BigDecimal("24290.00"),
+                new BigDecimal("24180.00"), new BigDecimal("24130.00"));
+        when(reader.findWatchable()).thenReturn(List.of(sellTheRise));
+        when(intradayClient.fetchNiftyIntradayCandles(5))
+                .thenReturn(List.of(candle(20, "24245"), candle(25, "24295"))); // touches H3, then reaches H4
+
+        scheduler.runCycleOnce();
+
+        verify(reader).updateStatus(planId, FuturePlanStatus.ARMED);
+        verify(reader, never()).markEnded(any(), any(), any());
+        verify(alertService, never()).info(any(), eq("futures_invalidated"), anyString(), anyString());
+        verify(agent5Client, never()).placeGtt(any());
+    }
+
+    @Test
+    void pastTheCutoffWithoutEntry_expires_withTheReasonRecorded() {
+        FuturesEntryProperties early = new FuturesEntryProperties();
+        early.setCutoffTime(java.time.LocalTime.of(9, 0));               // 09:30 clock is past it
+        Environment env = mock(Environment.class);
+        when(env.acceptsProfiles(any(Profiles.class))).thenReturn(false);
+        FuturesEntryScheduler late = new FuturesEntryScheduler(reader, new FuturesEntryStateMachine(),
+                intradayClient, agent5Client, alertService, early, clock, env);
+        when(reader.findWatchable()).thenReturn(List.of(breakoutPlan(FuturePlanStatus.ARMED)));
+        when(intradayClient.fetchNiftyIntradayCandles(5)).thenReturn(List.of(candle(20, "24250")));
+
+        late.runCycleOnce();
+
+        verify(reader).markEnded(planId, FuturePlanStatus.EXPIRED, "No confirmed entry before cutoff");
+        verify(agent5Client, never()).placeGtt(any());
+    }
+
     @Test
     void breakTooFarThenBackInside_marksInvalidated_noHandoff() {
         when(reader.findWatchable()).thenReturn(List.of(breakoutPlan(FuturePlanStatus.ARMED)));
@@ -148,7 +184,7 @@ class FuturesEntrySchedulerTest {
 
         scheduler.runCycleOnce();
 
-        verify(reader).updateStatus(planId, FuturePlanStatus.INVALIDATED);
+        verify(reader).markEnded(eq(planId), eq(FuturePlanStatus.INVALIDATED), contains("Closed back inside"));
         verify(agent5Client, never()).placeGtt(any());
         verify(reader, never()).markExecutionFailed(any());
         verify(alertService).info(eq(planId), eq("futures_invalidated"), contains("invalidated"),
