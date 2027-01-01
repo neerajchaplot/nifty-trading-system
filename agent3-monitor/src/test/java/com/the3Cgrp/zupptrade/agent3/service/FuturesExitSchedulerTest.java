@@ -101,9 +101,10 @@ class FuturesExitSchedulerTest {
     }
 
     @Test
-    void belowHalfway_recordsTheOriginalStop_noEmail_noClose() {
+    void belowTheBreakevenTrigger_recordsTheOriginalStop_noEmail_noClose() {
+        // risk 70 → breakeven at +35 (half the risk, before halfway +50); +30 is below both triggers
         when(reader.findOpenPositions()).thenReturn(List.of(sim()));
-        candles(k("25045", "24990", "25040"));
+        candles(k("25035", "24990", "25030"));
 
         scheduler().runCycleOnce();
 
@@ -112,14 +113,14 @@ class FuturesExitSchedulerTest {
         verify(reader).saveTrail(eq(planId), trail.capture(), moves.capture());
         assertThat(trail.getValue().stop()).isEqualByComparingTo("24930");
         assertThat(trail.getValue().phase()).isEqualTo(TrailPhase.INITIAL);
-        assertThat(trail.getValue().bestClose()).isEqualByComparingTo("25040");
+        assertThat(trail.getValue().bestClose()).isEqualByComparingTo("25030");
         assertThat(moves.getValue()).isEmpty();
         verifyNoInteractions(alertService, closeClient);
     }
 
     @Test
     void halfwayClose_movesToBreakeven_recordsTheMove_andEmailsOnce() {
-        when(reader.findOpenPositions()).thenReturn(List.of(position("SIMULATION", "24930", "25040", null)));
+        when(reader.findOpenPositions()).thenReturn(List.of(position("SIMULATION", "24930", "25030", null)));
         candles(k("25055", "25010", "25050"));
 
         scheduler().runCycleOnce();
@@ -162,7 +163,7 @@ class FuturesExitSchedulerTest {
 
     @Test
     void oneCandlePastSeveralMilestones_emailsOnlyTheHighest() {
-        when(reader.findOpenPositions()).thenReturn(List.of(position("SIMULATION", "24930", "25040", null)));
+        when(reader.findOpenPositions()).thenReturn(List.of(position("SIMULATION", "24930", "25030", null)));
         candles(k("25085", "25010", "25080"));                                // 80% in one go
 
         scheduler().runCycleOnce();

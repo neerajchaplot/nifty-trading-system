@@ -139,7 +139,9 @@ export class FuturesMonitorComponent implements OnInit, OnDestroy {
         return `${fill} Stop locked at ${this.fmt(p.currentStop)}: +${this.fmt(this.lockedPoints(p, arm))} pts (the most it locks). `
           + `Exits at the target or this stop.`;
       default:
-        return `${fill} Stop ${this.fmt(p.currentStop)} — it moves to breakeven once a 5-min close is halfway to the target.`;
+        return p.breakevenAt != null
+          ? `${fill} Stop ${this.fmt(p.currentStop)} — moves to breakeven ${this.fmt(p.fillPrice)} once a 5-min close reaches ${this.fmt(p.breakevenAt)}.`
+          : `${fill} Stop ${this.fmt(p.currentStop)}.`;
     }
   }
 

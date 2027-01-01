@@ -81,7 +81,9 @@ class FuturesRecommendationServiceTest {
 
         service = new FuturesRecommendationService(agent1ScoreClient, commentaryReader, profileRepo, refRepo,
                 ledgerRepo, historicalClient, sessionOpenResolver, marketQuoteClient,
-                new ArmReachabilityCalculator(), engine, instrumentResolver, cfg, jsonUtil, clock);
+                new ArmReachabilityCalculator(), engine, instrumentResolver, cfg, jsonUtil, clock,
+                new com.the3Cgrp.zupptrade.core.futures.FuturesExitEngine(
+                        new com.the3Cgrp.zupptrade.core.futures.TrailingStopProperties()));
 
         // Mandatory admin commentary present → Agent 1 regenerates a fresh signal from it.
         when(commentaryReader.findCommentary(any())).thenReturn(Optional.of("admin commentary"));
@@ -194,6 +196,24 @@ class FuturesRecommendationServiceTest {
         verify(ledgerRepo).findByTradeDateAndStatusInOrderByCreatedAtDesc(any(), statuses.capture());
         assertThat(statuses.getValue()).contains(FuturePlanStatus.INVALIDATED, FuturePlanStatus.EXPIRED,
                 FuturePlanStatus.CLOSED);
+    }
+
+    /** A filled plan shows the close that moves its stop to breakeven (31-Dec-2026 risk trigger). */
+    @Test
+    void listActive_filledPlan_carriesTheBreakevenTrigger() {
+        FutureTradeLedgerEntity filled = primedPlanWithArms();
+        filled.setStatus(FuturePlanStatus.FILLED);
+        filled.setPrimaryArm(FutureArmType.LONG_ROTATION);
+        filled.setFillPrice(new BigDecimal("24277.40"));
+        filled.setTargetPrice(new BigDecimal("24356.92"));     // reward 79.52 → halfway +39.76
+        filled.setStopPrice(new BigDecimal("24237.64"));       // risk 39.76 → half +19.88 (first)
+        when(ledgerRepo.findByTradeDateAndStatusInOrderByCreatedAtDesc(any(), any()))
+                .thenReturn(List.of(filled));
+
+        FuturesPositionDto pos = service.listActive().get(0).position();
+
+        assertThat(pos.breakevenAt()).isEqualByComparingTo("24297.28");
+        assertThat(pos.stopPhase()).isEqualTo("INITIAL");
     }
 
     @Test

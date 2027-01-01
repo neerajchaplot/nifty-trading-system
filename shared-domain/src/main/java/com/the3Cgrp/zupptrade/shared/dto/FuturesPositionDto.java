@@ -14,6 +14,8 @@ import java.time.OffsetDateTime;
  * @param stopPhase   INITIAL / BREAKEVEN / TRAILING / LOCKED
  * @param bestClose   best completed 5-min close since the fill (null before the first one)
  * @param stopMovedAt end of the candle that last moved the stop (null while it hasn't moved)
+ * @param breakevenAt  the 5-min close that moves the stop to breakeven (half the risk or halfway to
+ *                     the target, whichever comes first); null when trailing is off
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record FuturesPositionDto(
@@ -22,5 +24,6 @@ public record FuturesPositionDto(
         BigDecimal currentStop,
         String stopPhase,
         BigDecimal bestClose,
-        OffsetDateTime stopMovedAt
+        OffsetDateTime stopMovedAt,
+        BigDecimal breakevenAt
 ) {}

@@ -78,6 +78,7 @@ export interface FuturesPosition {
   stopPhase: FuturesStopPhase;
   bestClose?: number | null; // best completed 5-min close since the fill
   stopMovedAt?: string | null;
+  breakevenAt?: number | null; // the 5-min close that moves the stop to breakeven (half the risk or halfway, first)
 }
 
 /** Full futures trade card — all four arms plus every calculation. */

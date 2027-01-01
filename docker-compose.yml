@@ -96,6 +96,12 @@ services:
       # FUTURES flow: Agent 2 (re)generates the Agent 1 signal from admin commentary.
       # Reach Agent 1 by service name on the compose network — localhost would hit this container.
       AGENT1_URL: http://agent1:8081
+      # Futures trailing stop — agent2/agent3/agent5 MUST get the same values (blank = yml default)
+      FUTURES_TRAIL_ENABLED: ${FUTURES_TRAIL_ENABLED:-true}
+      FUTURES_TRAIL_START_FRACTION: ${FUTURES_TRAIL_START_FRACTION:-0.50}
+      FUTURES_TRAIL_FULL_LOCK_FRACTION: ${FUTURES_TRAIL_FULL_LOCK_FRACTION:-0.75}
+      FUTURES_TRAIL_CAP_FRACTION: ${FUTURES_TRAIL_CAP_FRACTION:-0.50}
+      FUTURES_TRAIL_BREAKEVEN_RISK_FRACTION: ${FUTURES_TRAIL_BREAKEVEN_RISK_FRACTION:-0.50}
       LOG_PATH: /var/log/zupptrade
     volumes:
       - ./logs:/var/log/zupptrade
@@ -134,6 +140,14 @@ services:
       AGENT1_URL: http://agent1:8081
       AGENT2_URL: http://agent2:8082
       AGENT5_URL: http://agent5:8085
+      # Futures entry close tolerance (fraction of the band gap; yml default 0.10)
+      FUTURES_CLOSE_TOLERANCE_FRACTION: ${FUTURES_CLOSE_TOLERANCE_FRACTION:-0.10}
+      # Futures trailing stop — agent2/agent3/agent5 MUST get the same values (blank = yml default)
+      FUTURES_TRAIL_ENABLED: ${FUTURES_TRAIL_ENABLED:-true}
+      FUTURES_TRAIL_START_FRACTION: ${FUTURES_TRAIL_START_FRACTION:-0.50}
+      FUTURES_TRAIL_FULL_LOCK_FRACTION: ${FUTURES_TRAIL_FULL_LOCK_FRACTION:-0.75}
+      FUTURES_TRAIL_CAP_FRACTION: ${FUTURES_TRAIL_CAP_FRACTION:-0.50}
+      FUTURES_TRAIL_BREAKEVEN_RISK_FRACTION: ${FUTURES_TRAIL_BREAKEVEN_RISK_FRACTION:-0.50}
       # Email trade alerts (core-module outbox relay). Off unless ZUPPTRADE_NOTIFY_ENABLED=true in .env.
       ZUPPTRADE_NOTIFY_ENABLED: ${ZUPPTRADE_NOTIFY_ENABLED:-false}
       ZUPPTRADE_NOTIFY_EMAIL_FROM: ${ZUPPTRADE_NOTIFY_EMAIL_FROM:-}
@@ -209,6 +223,12 @@ services:
       TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY}
       X_API_KEY: ${INTERNAL_API_KEY}
       JWT_SIGNING_KEY: ${JWT_SIGNING_KEY}
+      # Futures trailing stop — agent2/agent3/agent5 MUST get the same values (blank = yml default)
+      FUTURES_TRAIL_ENABLED: ${FUTURES_TRAIL_ENABLED:-true}
+      FUTURES_TRAIL_START_FRACTION: ${FUTURES_TRAIL_START_FRACTION:-0.50}
+      FUTURES_TRAIL_FULL_LOCK_FRACTION: ${FUTURES_TRAIL_FULL_LOCK_FRACTION:-0.75}
+      FUTURES_TRAIL_CAP_FRACTION: ${FUTURES_TRAIL_CAP_FRACTION:-0.50}
+      FUTURES_TRAIL_BREAKEVEN_RISK_FRACTION: ${FUTURES_TRAIL_BREAKEVEN_RISK_FRACTION:-0.50}
       # Email trade alerts (core-module outbox relay). Off unless ZUPPTRADE_NOTIFY_ENABLED=true in .env.
       ZUPPTRADE_NOTIFY_ENABLED: ${ZUPPTRADE_NOTIFY_ENABLED:-false}
       ZUPPTRADE_NOTIFY_EMAIL_FROM: ${ZUPPTRADE_NOTIFY_EMAIL_FROM:-}

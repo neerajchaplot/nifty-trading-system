@@ -27,6 +27,11 @@ import java.util.List;
  *       from the NEXT candle only (a candle never both moves the stop and hits it).</li>
  * </ol>
  * The stop only ever moves in the trade's favour. The caller passes completed candles only.
+ *
+ * <p>Breakeven fires on the FIRST of two triggers (31-Dec-2026, "option B"): a close half the risk
+ * in profit ({@code breakevenRiskFraction × R}) or a close {@code startFraction} of the way to the
+ * target. Trailing beyond breakeven still starts at {@code startFraction} of the reward, so between
+ * the two the stop simply waits at breakeven.
  */
 public class FuturesExitEngine {
 
@@ -106,6 +111,17 @@ public class FuturesExitEngine {
         return new Walk(null, state, moves);
     }
 
+    /**
+     * The close that moves the stop to breakeven: fill ± the smaller of the two trigger distances
+     * (half the risk, half the reward by default). Null when trailing is off or there is no reward.
+     */
+    public BigDecimal breakevenTrigger(Position p) {
+        BigDecimal gain = breakevenGain(p);
+        if (gain == null) return null;
+        BigDecimal level = p.direction() == TradeDirection.LONG ? p.fill().add(gain) : p.fill().subtract(gain);
+        return level.setScale(2, RoundingMode.HALF_UP);
+    }
+
     /** The alert milestone a given best close has reached (NONE for a null best close). */
     public Milestone milestoneFor(Position p, BigDecimal bestClose) {
         BigDecimal lock = lockFraction(p, bestClose);
@@ -152,7 +168,11 @@ public class FuturesExitEngine {
         BigDecimal gained = p.direction() == TradeDirection.LONG
                 ? best.subtract(p.fill()) : p.fill().subtract(best);
         BigDecimal progress = gained.divide(reward, MC);
-        if (progress.compareTo(props.getStartFraction()) < 0) return null;
+        if (progress.compareTo(props.getStartFraction()) < 0) {
+            // Not yet trailing: breakeven only if the close cleared the (earlier) risk trigger.
+            BigDecimal trigger = breakevenGain(p);
+            return trigger != null && gained.compareTo(trigger) >= 0 ? BigDecimal.ZERO : null;
+        }
         BigDecimal span = props.getFullLockFraction().subtract(props.getStartFraction());
         BigDecimal lock = progress.subtract(props.getStartFraction())
                 .multiply(props.getCapFraction(), MC)
@@ -166,6 +186,29 @@ public class FuturesExitEngine {
         BigDecimal half = props.getCapFraction().divide(BigDecimal.TWO, MC);
         if (lock.compareTo(half) >= 0) return Milestone.HALF_LOCK;
         return Milestone.BREAKEVEN;
+    }
+
+    /**
+     * Points of gain that move the stop to breakeven: min(startFraction × reward, breakevenRiskFraction × R),
+     * the risk part only when it is on (> 0) and the stop lies on the loss side. Null with no reward.
+     */
+    private BigDecimal breakevenGain(Position p) {
+        if (!props.isEnabled()) return null;
+        BigDecimal reward = reward(p);
+        if (reward.signum() <= 0) return null;
+        BigDecimal gain = props.getStartFraction().multiply(reward, MC);
+        BigDecimal risk = risk(p);
+        if (props.getBreakevenRiskFraction().signum() > 0 && risk.signum() > 0) {
+            gain = gain.min(props.getBreakevenRiskFraction().multiply(risk, MC));
+        }
+        return gain;
+    }
+
+    /** Risk in points: |fill − initial stop| when the stop lies on the loss side, else 0. */
+    private static BigDecimal risk(Position p) {
+        BigDecimal r = p.direction() == TradeDirection.LONG
+                ? p.fill().subtract(p.initialStop()) : p.initialStop().subtract(p.fill());
+        return r.max(BigDecimal.ZERO);
     }
 
     /** Expected profit in points: |target − fill| when the target lies on the profit side, else 0. */

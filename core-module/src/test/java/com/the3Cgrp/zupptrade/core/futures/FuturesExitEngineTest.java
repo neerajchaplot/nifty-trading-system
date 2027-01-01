@@ -20,8 +20,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Trailing stop + exit walk. Long: fill 25000, target 25100 (expected profit 100), stop 24930.
- * Defaults: breakeven at 50% (close 25050), cap +50 locked at 75% (close 25075), 2 pts per pt between.
+ * Trailing stop + exit walk. Long: fill 25000, target 25100 (expected profit 100), stop 24930 (risk 70).
+ * The reward schedule: breakeven at 50% (close 25050), cap +50 locked at 75% (close 25075), 2 pts per
+ * pt between. Most tests pin that schedule alone ({@code engine}, risk trigger off); the risk trigger
+ * (breakeven at half the risk, 31-Dec-2026) has its own nested class on the shipped defaults.
  */
 class FuturesExitEngineTest {
 
@@ -29,7 +31,16 @@ class FuturesExitEngineTest {
     /** Fill at the END of the 10:00 confirming candle → walking starts with the 10:05 candle. */
     private static final OffsetDateTime FILL = at(10, 5);
 
-    private final FuturesExitEngine engine = new FuturesExitEngine(new TrailingStopProperties());
+    /** Reward schedule only (breakeven-risk-fraction = 0): the pre-31-Dec rule. */
+    private final FuturesExitEngine engine = new FuturesExitEngine(rewardOnly());
+    /** Shipped defaults: breakeven at half the risk OR halfway to the target, whichever first. */
+    private final FuturesExitEngine defaults = new FuturesExitEngine(new TrailingStopProperties());
+
+    private static TrailingStopProperties rewardOnly() {
+        TrailingStopProperties p = new TrailingStopProperties();
+        p.setBreakevenRiskFraction(BigDecimal.ZERO);
+        return p;
+    }
 
     private static final Position LONG = new Position(TradeDirection.LONG,
             bd("25000"), FILL, bd("25100"), bd("24930"));
@@ -274,6 +285,118 @@ class FuturesExitEngineTest {
         Position p = new Position(TradeDirection.LONG, bd("25000"), FILL, bd("24990"), bd("24930"));
         Walk w = walk(p, candles(k("24995", "24985", "24992")));
         assertThat(w.trail().stop()).isEqualByComparingTo("24930");
+    }
+
+    // ── Risk trigger: breakeven at half the risk, whichever comes first (31-Dec-2026, option B) ──
+
+    @Nested
+    class RiskTrigger {
+
+        /** FUT-20261231-001 (Sell the rise): fill 25219.30, stop 25348.29 (R 128.99), target 24949.66. */
+        private final Position plan001 = new Position(TradeDirection.SHORT,
+                bd("25219.30"), FILL, bd("24949.66"), bd("25348.29"));
+
+        @Test
+        void plan001_triggerIsHalfTheRisk_notHalfwayToTheFarTarget() {
+            // 0.5 × 128.99 = 64.495 < 0.5 × 269.64 = 134.82 → 25219.30 − 64.495 = 25154.81 (rounded)
+            assertThat(defaults.breakevenTrigger(plan001)).isEqualByComparingTo("25154.81");
+            assertThat(engine.breakevenTrigger(plan001)).isEqualByComparingTo("25084.48");   // reward only
+        }
+
+        @Test
+        void plan001_replay_breakevenAfterThe25144Close_thenExitsAtTheFill() {
+            List<IntradayCandle> day = candles(
+                    k("25230", "25150", "25160"),    // +59: not yet
+                    k("25165", "25120", "25144.20"), // +75.1 ≥ 64.5 → breakeven from the next candle
+                    k("25200", "25140", "25190"),
+                    k("25260", "25185", "25250"));   // back above the fill → breakeven stop
+            Walk w = defaults.walk(day, plan001, 5);
+
+            assertThat(w.moves()).singleElement().satisfies(m -> {
+                assertThat(m.oldStop()).isEqualByComparingTo("25348.29");
+                assertThat(m.newStop()).isEqualByComparingTo("25219.30");
+                assertThat(m.phase()).isEqualTo(TrailPhase.BREAKEVEN);
+                assertThat(m.at()).isEqualTo(at(10, 15));
+            });
+            assertThat(w.exit().kind()).isEqualTo(ExitKind.STOP);
+            assertThat(w.exit().price()).isEqualByComparingTo("25219.30");
+            assertThat(w.exit().reason()).isEqualTo("Breakeven stop");
+            assertThat(w.trail().milestone()).isEqualTo(Milestone.BREAKEVEN);
+
+            // The old rule on the same day: never moved, still open at the original stop.
+            Walk old = engine.walk(day, plan001, 5);
+            assertThat(old.exit()).isNull();
+            assertThat(old.trail().stop()).isEqualByComparingTo("25348.29");
+        }
+
+        @Test
+        void long_halfTheRiskClose_movesToBreakeven_beforeHalfway() {
+            // risk 70 → trigger +35 (close 25035), earlier than halfway (25050)
+            Walk w = defaults.walk(candles(k("25040", "24995", "25035")), LONG, 5);
+            assertThat(w.trail().stop()).isEqualByComparingTo("25000");
+            assertThat(w.trail().phase()).isEqualTo(TrailPhase.BREAKEVEN);
+            assertThat(w.trail().lockedPoints()).isEqualByComparingTo("0");
+        }
+
+        @Test
+        void long_justShortOfHalfTheRisk_keepsTheOriginalStop() {
+            Walk w = defaults.walk(candles(k("25040", "24995", "25034")), LONG, 5);
+            assertThat(w.trail().stop()).isEqualByComparingTo("24930");
+            assertThat(w.trail().phase()).isEqualTo(TrailPhase.INITIAL);
+        }
+
+        @Test
+        void betweenTheTwoTriggers_stopWaitsAtBreakeven_trailingStillStartsAtHalfway() {
+            Walk w = defaults.walk(candles(
+                    k("25040", "24995", "25035"),    // breakeven (risk trigger)
+                    k("25048", "25010", "25045"),    // 45% of the reward: still breakeven
+                    k("25065", "25030", "25060")),   // 60% → trails to 25020, as before
+                    LONG, 5);
+            assertThat(w.moves()).hasSize(2);
+            assertThat(w.moves().get(0).newStop()).isEqualByComparingTo("25000");
+            assertThat(w.moves().get(1).newStop()).isEqualByComparingTo("25020");
+            assertThat(w.trail().phase()).isEqualTo(TrailPhase.TRAILING);
+        }
+
+        @Test
+        void narrowDay_rewardBelowRisk_rewardTriggerComesFirst() {
+            // target only +40 (reward 40) with a 70 risk: halfway = +20 < half the risk = +35
+            Position narrow = new Position(TradeDirection.LONG, bd("25000"), FILL, bd("25040"), bd("24930"));
+            assertThat(defaults.breakevenTrigger(narrow)).isEqualByComparingTo("25020.00");
+            Walk w = defaults.walk(candles(k("25025", "24995", "25020")), narrow, 5);
+            assertThat(w.trail().phase()).isEqualTo(TrailPhase.BREAKEVEN);
+        }
+
+        @Test
+        void short_mirror_halfTheRiskClose_movesToBreakeven() {
+            // SHORT fill 25000, stop 25070 (risk 70) → trigger close ≤ 24965
+            assertThat(defaults.breakevenTrigger(SHORT)).isEqualByComparingTo("24965.00");
+            Walk w = defaults.walk(candles(k("25010", "24960", "24965")), SHORT, 5);
+            assertThat(w.trail().stop()).isEqualByComparingTo("25000");
+            assertThat(w.trail().phase()).isEqualTo(TrailPhase.BREAKEVEN);
+        }
+
+        @Test
+        void milestoneFor_seesTheRiskTrigger() {
+            assertThat(defaults.milestoneFor(LONG, bd("25035"))).isEqualTo(Milestone.BREAKEVEN);
+            assertThat(defaults.milestoneFor(LONG, bd("25034"))).isEqualTo(Milestone.NONE);
+        }
+
+        @Test
+        void trailingOff_noTrigger() {
+            TrailingStopProperties off = new TrailingStopProperties();
+            off.setEnabled(false);
+            assertThat(new FuturesExitEngine(off).breakevenTrigger(LONG)).isNull();
+        }
+
+        @Test
+        void riskFractionOutOfRange_isRejected() {
+            TrailingStopProperties bad = new TrailingStopProperties();
+            bad.setBreakevenRiskFraction(new BigDecimal("1.5"));
+            assertThatThrownBy(() -> new FuturesExitEngine(bad)).isInstanceOf(IllegalArgumentException.class);
+            bad.setBreakevenRiskFraction(new BigDecimal("-0.1"));
+            assertThatThrownBy(() -> new FuturesExitEngine(bad)).isInstanceOf(IllegalArgumentException.class);
+        }
     }
 
     @Test

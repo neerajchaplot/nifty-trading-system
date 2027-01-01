@@ -66,3 +66,12 @@ trading:
 zupptrade:
   jwt:
     signing-key: ${JWT_SIGNING_KEY:}
+  # Futures trailing stop — Agent 2 only shows the breakeven trigger on the monitor; Agent 3 and
+  # Agent 5 apply the rule. All three MUST match (same env vars, same defaults).
+  futures:
+    trailing:
+      enabled: ${FUTURES_TRAIL_ENABLED:true}
+      start-fraction: ${FUTURES_TRAIL_START_FRACTION:0.50}
+      full-lock-fraction: ${FUTURES_TRAIL_FULL_LOCK_FRACTION:0.75}
+      cap-fraction: ${FUTURES_TRAIL_CAP_FRACTION:0.50}
+      breakeven-risk-fraction: ${FUTURES_TRAIL_BREAKEVEN_RISK_FRACTION:0.50}

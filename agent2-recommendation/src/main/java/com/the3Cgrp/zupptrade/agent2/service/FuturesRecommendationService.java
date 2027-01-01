@@ -15,6 +15,7 @@ import com.the3Cgrp.zupptrade.agent2.repository.FutureTradeLedgerRepository;
 import com.the3Cgrp.zupptrade.agent2.repository.ReferenceDataRepository;
 import com.the3Cgrp.zupptrade.agent2.repository.UserProfileRepository;
 import com.the3Cgrp.zupptrade.agent2.util.JsonUtil;
+import com.the3Cgrp.zupptrade.core.futures.FuturesExitEngine;
 import com.the3Cgrp.zupptrade.core.upstox.client.UpstoxHistoricalDataClient;
 import com.the3Cgrp.zupptrade.core.upstox.client.UpstoxHistoricalDataClient.UpstoxCandle;
 import com.the3Cgrp.zupptrade.core.upstox.client.UpstoxMarketQuoteClient;
@@ -23,6 +24,7 @@ import com.the3Cgrp.zupptrade.shared.enums.ArmReachability;
 import com.the3Cgrp.zupptrade.shared.enums.ConfirmAction;
 import com.the3Cgrp.zupptrade.shared.enums.FutureArmType;
 import com.the3Cgrp.zupptrade.shared.enums.FuturePlanStatus;
+import com.the3Cgrp.zupptrade.shared.enums.TradeDirection;
 import tools.jackson.core.type.TypeReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -73,6 +75,8 @@ public class FuturesRecommendationService {
     private final SessionOpenResolver sessionOpenResolver;
     private final UpstoxMarketQuoteClient marketQuoteClient;
     private final ArmReachabilityCalculator reachabilityCalculator;
+    /** Shared trailing-stop rule (core-module) — used here only to show the breakeven trigger. */
+    private final FuturesExitEngine exitEngine;
     private final FuturesPlanEngine engine;
     private final FuturesInstrumentResolver instrumentResolver;
     private final FuturesConfig config;
@@ -92,7 +96,9 @@ public class FuturesRecommendationService {
                                         FuturesInstrumentResolver instrumentResolver,
                                         FuturesConfig config,
                                         JsonUtil jsonUtil,
-                                        Clock clock) {
+                                        Clock clock,
+                                        FuturesExitEngine exitEngine) {
+        this.exitEngine = exitEngine;
         this.agent1ScoreClient = agent1ScoreClient;
         this.commentaryReader = commentaryReader;
         this.userProfileRepository = userProfileRepository;
@@ -425,13 +431,21 @@ public class FuturesRecommendationService {
     }
 
     /** Fill + trailing stop for a filled plan; null until there is a fill. */
-    private static FuturesPositionDto position(FutureTradeLedgerEntity e) {
+    private FuturesPositionDto position(FutureTradeLedgerEntity e) {
         if (e.getFillPrice() == null) return null;
         BigDecimal initialStop = e.getEffectiveStopPrice() != null ? e.getEffectiveStopPrice() : e.getStopPrice();
         BigDecimal currentStop = e.getCurrentStopPrice() != null ? e.getCurrentStopPrice() : initialStop;
         return new FuturesPositionDto(e.getFillPrice(), initialStop, currentStop,
                 e.getStopPhase() != null ? e.getStopPhase() : "INITIAL",
-                e.getBestClose(), e.getStopMovedAt());
+                e.getBestClose(), e.getStopMovedAt(), breakevenAt(e, initialStop));
+    }
+
+    /** The close that moves the stop to breakeven — same engine Agent 3 / Agent 5 apply. */
+    private BigDecimal breakevenAt(FutureTradeLedgerEntity e, BigDecimal initialStop) {
+        if (e.getPrimaryArm() == null || e.getTargetPrice() == null || initialStop == null) return null;
+        TradeDirection dir = e.getPrimaryArm().isLong() ? TradeDirection.LONG : TradeDirection.SHORT;
+        return exitEngine.breakevenTrigger(new FuturesExitEngine.Position(
+                dir, e.getFillPrice(), e.getActivatedAt(), e.getTargetPrice(), initialStop));
     }
 
     private BigDecimal representativeCost(List<FuturesArmCardDto> arms, FutureArmType primary) {
